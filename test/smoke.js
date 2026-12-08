@@ -295,6 +295,30 @@ app.whenReady().then(async () => {
     const routeOk = rm.startsWith(at.key + '|Route:') && /Copy.*Edit.*Delete/.test(rm);
     console.log('  ' + (routeOk ? 'ok   ' : 'FAIL ') + 'a right-click on a route line opens the menu for the route' + (routeOk ? '' : ' (got ' + rm + ', expected ' + at.key + ')'));
     failed = failed || !routeOk;
+
+    // real hovering over a waypoint: its name pops up only while its label is hidden
+    const wp = await win.webContents.executeJavaScript(`(async () => {
+      const A = window.__app, S = A.state, w = S.waypoints[0];
+      for (let i = 0; i < 2; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); // close the menu, then clear the selection
+      if (!A.settings.labels.w) A.run('labels-w');
+      for (const t of 'rt') if (A.settings.labels[t]) A.run('labels-' + t); // no route label competing for the spot
+      A.map.setView([w.lat, w.lon], 15, { animate: false }); await new Promise((ok) => setTimeout(ok, 900));
+      const c = A.map.latLngToContainerPoint([w.lat, w.lon]), box = A.map.getContainer().getBoundingClientRect();
+      return { x: Math.round(box.left + c.x), y: Math.round(box.top + c.y), name: w.name };
+    })()`);
+    const hoverTip = async () => {
+      for (const [dx, dy] of [[60, 60], [0, 0]]) { win.webContents.sendInputEvent({ type: 'mouseMove', x: wp.x + dx, y: wp.y + dy }); await sleep(150); }
+      return win.webContents.executeJavaScript(`(() => {
+        const has = (sel) => [...document.querySelectorAll(sel)].some((t) => t.textContent === ${JSON.stringify(wp.name)});
+        return { label: has('.leaflet-tooltip.lw'), hover: has('.leaflet-tooltip.wl:not(.pick)') };
+      })()`);
+    };
+    const h1 = await hoverTip();
+    await win.webContents.executeJavaScript(`window.__app.run('labels-w')`); await sleep(450);
+    const h2 = await hoverTip();
+    const hoverOk = h1.label && !h1.hover && !h2.label && h2.hover;
+    console.log('  ' + (hoverOk ? 'ok   ' : 'FAIL ') + 'hovering a waypoint shows its name only while its label is hidden' + (hoverOk ? '' : ' (' + JSON.stringify([h1, h2]) + ')'));
+    failed = failed || !hoverOk;
     fs.writeFileSync(path.join(outDir, 'smoke.png'), (await win.webContents.capturePage()).toPNG());
   } catch (e) {
     console.log('  FAIL exception: ' + e.message);

@@ -282,6 +282,11 @@
       const w = key[0] !== 'w' && e.containerPoint ? snapWaypoint(e.containerPoint) : null;
       openCtxMenu(w ? keyOf('w', w) : key, e.originalEvent.clientX, e.originalEvent.clientY);
     });
+    // The hover name of a waypoint only shows while its label is hidden (decluttered or turned off).
+    // Set before bindTooltip, which registers this method as its mouseover handler.
+    if (key[0] === 'w') {
+      layer._openTooltip = function (e) { if (!labelPos.has(key)) L.Layer.prototype._openTooltip.call(this, e); };
+    }
     layer.bindTooltip(escHtml(name || '(unnamed)'), { sticky: true, className: 'wl' });
     objLayer.addLayer(layer);
     layerOf.set(key, layer);
@@ -399,6 +404,7 @@
     for (const pl of placed) {
       const c = byKey.get(pl.key);
       labelPos.set(pl.key, pl.pos);
+      if (pl.key[0] === 'w') { const ly = layerOf.get(pl.key); if (ly && ly.isTooltipOpen()) ly.closeTooltip(); }
       // direction 'center' puts the tooltip's middle at anchor + offset; aim it at the chosen box's middle
       const tip = L.tooltip({ permanent: true, direction: 'center', offset: [pl.x + c.w / 2 - c.x, pl.y + c.h / 2 - c.y], className: 'wl pick ' + c.cls })
         .setLatLng([c.at.lat, c.at.lon]).setContent(escHtml(c.name)).addTo(labelLayer);
