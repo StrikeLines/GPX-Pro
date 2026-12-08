@@ -67,7 +67,7 @@ Section "${APP} (required)" SecMain
   ; replace the program files of an earlier version; settings live elsewhere and are kept
   RMDir /r "$INSTDIR\resources"
   SetOutPath "$INSTDIR"
-  File /r "${SRCDIR}/*.*"
+  File /r "${SRCDIR}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${REGKEY}" "InstallDir" "$INSTDIR"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
