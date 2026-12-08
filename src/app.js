@@ -1,4 +1,4 @@
-/* app.js - GPX Workbench user interface (Electron renderer). */
+/* app.js - GPX Pro user interface (Electron renderer). */
 (() => {
   'use strict';
 
@@ -1177,7 +1177,7 @@
   }
 
   async function writeGpx(filePath, data) {
-    const r = await window.api.writeFile(filePath, GPX.serialize(data, { creator: 'GPX Workbench' }));
+    const r = await window.api.writeFile(filePath, GPX.serialize(data, { creator: 'GPX Pro' }));
     if (!r.ok) await alertBox('Could not save', r.error);
     return r.ok;
   }

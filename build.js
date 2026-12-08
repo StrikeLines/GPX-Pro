@@ -8,7 +8,7 @@ const out = path.resolve(process.argv[2] || path.join(__dirname, 'dist'));
 packager({
   dir: __dirname,
   out,
-  name: 'GPX Workbench',
+  name: 'GPX Pro',
   platform: 'win32',
   arch: 'x64',
   overwrite: true,

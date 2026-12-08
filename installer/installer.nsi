@@ -1,4 +1,4 @@
-; GPX Workbench installer (NSIS 3, Unicode).
+; GPX Pro installer (NSIS 3, Unicode).
 ; Usage:
 ;   makensis -DSRCDIR=<packaged app folder> -DOUTFILE=<setup.exe path> -DVERSION=<x.y.z> installer.nsi
 ; Installs for the current user only (no administrator rights needed), adds Start menu and
@@ -7,11 +7,13 @@
 Unicode true
 !include "MUI2.nsh"
 
-!define APP     "GPX Workbench"
-!define EXE     "GPX Workbench.exe"
-!define PROGID  "GPXWorkbench.gpx"
-!define REGKEY  "Software\GPXWorkbench"
-!define UNINST  "Software\Microsoft\Windows\CurrentVersion\Uninstall\GPXWorkbench"
+!define APP     "GPX Pro"
+!define EXE     "GPX Pro.exe"
+!define PROGID  "GPXPro.gpx"
+!define REGKEY  "Software\GPXPro"
+!define UNINST  "Software\Microsoft\Windows\CurrentVersion\Uninstall\GPXPro"
+; the program was called GPX Workbench before 1.5.0; an install of that is removed first
+!define OLD_UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\GPXWorkbench"
 
 Name "${APP}"
 OutFile "${OUTFILE}"
@@ -45,8 +47,23 @@ VIAddVersionKey "LegalCopyright" "StrikeLines"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
+; Silently run the GPX Workbench uninstaller, if that program is installed. It removes the old
+; program files, shortcuts and .gpx registration; its settings folder is kept, and GPX Pro copies
+; it on first start.
+Function RemoveOldWorkbench
+  ReadRegStr $1 HKCU "${OLD_UNINST}" "InstallLocation"
+  StrCmp $1 "" done
+  IfFileExists "$1\Uninstall.exe" 0 done
+  DetailPrint "Removing the old GPX Workbench program"
+  ExecWait '"$1\Uninstall.exe" /S _?=$1'
+  Delete "$1\Uninstall.exe"
+  RMDir "$1"
+  done:
+FunctionEnd
+
 Section "${APP} (required)" SecMain
   SectionIn RO
+  Call RemoveOldWorkbench
   ; replace the program files of an earlier version; settings live elsewhere and are kept
   RMDir /r "$INSTDIR\resources"
   SetOutPath "$INSTDIR"

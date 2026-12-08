@@ -1,6 +1,6 @@
 // Electron main process: window, application menu, file dialogs and file I/O.
 // GPX files passed on the command line are opened at startup:
-//   "GPX Workbench.exe" C:\path\one.gpx C:\path\two.gpx
+//   "GPX Pro.exe" C:\path\one.gpx C:\path\two.gpx
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -9,6 +9,20 @@ let win = null;
 let dirty = false;
 let rendererReady = false;
 let pendingFiles = [];
+
+// The program was called "GPX Workbench" before 1.5.0. Its settings are kept in Local Storage inside the
+// per-user data folder, which Electron names after the product. Electron creates the new folder itself at
+// startup, so the test is whether GPX Pro has any Local Storage yet; if not, copy the old one across.
+// This must run before the app is ready, i.e. before Chromium opens the profile.
+(function migrateOldSettings() {
+  try {
+    const newStore = path.join(app.getPath('userData'), 'Local Storage');
+    const oldStore = path.join(app.getPath('appData'), 'GPX Workbench', 'Local Storage');
+    if (!fs.existsSync(newStore) && fs.existsSync(oldStore)) {
+      fs.cpSync(oldStore, newStore, { recursive: true });
+    }
+  } catch (e) { /* not fatal: the program starts with default settings */ }
+})();
 
 const gpxArgs = (argv) => argv.filter((a) => /\.gpx$/i.test(a) && !a.startsWith('--')).map((a) => path.resolve(a));
 
@@ -107,8 +121,8 @@ function buildMenu() {
       submenu: [
         { label: 'Quick Help', click: cmd('help') },
         { label: 'About', click: () => dialog.showMessageBox(win, {
-          type: 'info', title: 'About GPX Workbench',
-          message: 'GPX Workbench ' + app.getVersion(),
+          type: 'info', title: 'About GPX Pro',
+          message: 'GPX Pro ' + app.getVersion(),
           detail: 'GPX waypoint, route and track editor.\nElectron ' + process.versions.electron,
         }) },
       ],
@@ -123,7 +137,7 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    title: 'GPX Workbench',
+    title: 'GPX Pro',
     backgroundColor: '#1d2126',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -202,7 +216,7 @@ ipcMain.on('set-labels', (_e, labels) => {
 
 ipcMain.on('set-state', (_e, s) => {
   dirty = !!s.dirty;
-  if (win) win.setTitle((s.dirty ? '*' : '') + (s.file ? path.basename(s.file) : 'Untitled') + ' - GPX Workbench');
+  if (win) win.setTitle((s.dirty ? '*' : '') + (s.file ? path.basename(s.file) : 'Untitled') + ' - GPX Pro');
 });
 
 if (!app.requestSingleInstanceLock()) {

@@ -1,12 +1,15 @@
-# GPX Workbench
+# GPX Pro
 
 GPX waypoint, route and track editor for Windows.
 
+Called GPX Workbench before version 1.5.0. GPX Pro takes over its settings on first start, and the
+GPX Pro installer removes an installed GPX Workbench.
+
 ## Run
-Unzip anywhere and start `GPX Workbench.exe`. No installer is needed.
+Unzip anywhere and start `GPX Pro.exe`. No installer is needed.
 GPX files can be passed on the command line (or dragged onto the exe or the window):
 
-    "GPX Workbench.exe" C:\data\spots.gpx C:\data\routes.gpx
+    "GPX Pro.exe" C:\data\spots.gpx C:\data\routes.gpx
 
 ## What it does
 - Create, edit and delete waypoints, routes and tracks on the map or in the side panel.
@@ -27,7 +30,7 @@ GPX files can be passed on the command line (or dragged onto the exe or the wind
   opacity and your own XYZ/WMS layers (View > Add Custom Map Layer). Maps need an internet connection.
 
 ## Install (optional)
-`GPX-Workbench-Setup-<version>.exe` installs the program for the current Windows user, adds Start menu and
+`GPX-Pro-Setup-<version>.exe` installs the program for the current Windows user, adds Start menu and
 desktop shortcuts, and registers it to open `.gpx` files. Uninstall from Windows Settings > Apps.
 
 ## Develop

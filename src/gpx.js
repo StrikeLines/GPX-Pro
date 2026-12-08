@@ -201,7 +201,7 @@
   /** Serialize { waypoints, routes, tracks } to a GPX 1.1 document string. */
   function serialize(data, opts) {
     opts = opts || {};
-    const creator = opts.creator || 'GPX Workbench';
+    const creator = opts.creator || 'GPX Pro';
     let s = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n';
     s += '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="' + esc(creator) + '"' +
       ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"' +
