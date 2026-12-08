@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="sample">
+  <wpt lat="30.2731" lon="-87.5592"><name>Sample Reef A</name><sym>Fishing Area</sym></wpt>
+  <wpt lat="30.2105" lon="-87.4310"><name>Sample Wreck B</name><sym>Wreck</sym></wpt>
+  <wpt lat="30.1650" lon="-87.3020"><name>Sample Ledge C</name><sym>Fishing Area</sym></wpt>
+  <rte><name>Pass to Reef</name>
+    <rtept lat="30.3250" lon="-87.3120"><name>PASS-001</name><sym>Waypoint</sym></rtept>
+    <rtept lat="30.3010" lon="-87.3150"><name>PASS-002</name><sym>Waypoint</sym></rtept>
+    <rtept lat="30.2600" lon="-87.4200"><name>PASS-003</name><sym>Waypoint</sym></rtept>
+    <rtept lat="30.2731" lon="-87.5592"><name>PASS-004</name><sym>Waypoint</sym></rtept>
+  </rte>
+  <trk><name>Survey Line 1</name>
+    <trkseg>
+      <trkpt lat="30.1500" lon="-87.6000"><time>2026-05-01T12:00:00Z</time></trkpt>
+      <trkpt lat="30.1520" lon="-87.5600"><time>2026-05-01T12:05:00Z</time></trkpt>
+      <trkpt lat="30.1500" lon="-87.5200"><time>2026-05-01T12:10:00Z</time></trkpt>
+      <trkpt lat="30.1530" lon="-87.4800"><time>2026-05-01T12:15:00Z</time></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="30.1400" lon="-87.4800"><time>2026-05-01T12:20:00Z</time></trkpt>
+      <trkpt lat="30.1380" lon="-87.5400"><time>2026-05-01T12:25:00Z</time></trkpt>
+      <trkpt lat="30.1400" lon="-87.6000"><time>2026-05-01T12:30:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

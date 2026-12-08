@@ -1,0 +1,42 @@
+# GPX Workbench
+
+GPX waypoint, route and track editor for Windows.
+
+## Run
+Unzip anywhere and start `GPX Workbench.exe`. No installer is needed.
+GPX files can be passed on the command line (or dragged onto the exe or the window):
+
+    "GPX Workbench.exe" C:\data\spots.gpx C:\data\routes.gpx
+
+## What it does
+- Create, edit and delete waypoints, routes and tracks on the map or in the side panel.
+- Open one GPX file as the document, or import (merge) any number of GPX 1.0/1.1 files.
+- Export everything, or only the selection, choosing waypoints, routes and/or tracks. Output is GPX 1.1.
+- Convert track -> route (unique route-point names, symbols, optional thinning to a maximum point count)
+  and route -> track. Also waypoints -> route, route points -> waypoints, reverse, simplify, join segments.
+- Survey Grid tool (F5): click a base point, enter the point spacing and the grid width and height in points,
+  then rotate the preview clockwise or counterclockwise (buttons, `[` / `]` keys, typed heading, or drag the
+  blue dot) and create the points as waypoints. Trace them with + Route or + Track: clicks snap to waypoints.
+- Measure Line (F6) and Measure Area (F7): draw and edit lines and polygons with a live readout of length, or
+  area and perimeter, in nautical miles / metres / feet and acres / m2 / ft2 / hectares / sq nm. Lines are
+  saved as tracks; polygons as closed tracks with `<type>Polygon</type>`, which reload as polygons.
+  All distances, bearings and areas are computed on the WGS84 ellipsoid.
+- Name labels for waypoints, routes and tracks can be switched on and off separately in the View menu
+  (Ctrl+1 / Ctrl+2 / Ctrl+3), or all together with Ctrl+L or the toolbar Labels box.
+- Base maps: satellite imagery, NOAA nautical chart, NOAA ENC, plus a NOAA chart overlay with adjustable
+  opacity and your own XYZ/WMS layers (View > Add Custom Map Layer). Maps need an internet connection.
+
+## Install (optional)
+`GPX-Workbench-Setup-<version>.exe` installs the program for the current Windows user, adds Start menu and
+desktop shortcuts, and registers it to open `.gpx` files. Uninstall from Windows Settings > Apps.
+
+## Develop
+    npm install
+    npm start                 # run from source
+    npm test                  # GPX engine tests
+    node build.js [out-dir]   # build the Windows package
+    makensis -DSRCDIR=<package folder> -DOUTFILE=<setup.exe> -DVERSION=<x.y.z> installer/installer.nsi
+                              # build the installer (needs NSIS 3)
+
+The app source is in `resources/app` inside the package: `src/gpx.js` (GPX engine), `src/app.js` (UI),
+`main.js` (window, menus, file access).

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>GPX Workbench</title>
+  <link rel="stylesheet" href="../node_modules/leaflet/dist/leaflet.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="toolbar">
+    <div class="group">
+      <button data-cmd="open" title="Open a GPX file (Ctrl+O)">Open</button>
+      <button data-cmd="import" title="Merge GPX files into the current document (Ctrl+I)">Import</button>
+      <button data-cmd="save" title="Save (Ctrl+S)">Save</button>
+      <button data-cmd="export" title="Export waypoints, routes and/or tracks to a GPX file (Ctrl+E)">Export</button>
+    </div>
+    <div class="group tools">
+      <button data-cmd="tool-select" data-tool="select" title="Select and edit (F1)">Select</button>
+      <button data-cmd="tool-waypoint" data-tool="waypoint" title="Click the map to add waypoints (F2)">+ Waypoint</button>
+      <button data-cmd="tool-route" data-tool="route" title="Click to add route points, double-click to finish (F3)">+ Route</button>
+      <button data-cmd="tool-track" data-tool="track" title="Click to add track points, double-click to finish (F4)">+ Track</button>
+      <button data-cmd="tool-line" data-tool="line" title="Measure a line: click points, double-click to finish. Length updates live; saved as a track (F6)">Measure Line</button>
+      <button data-cmd="tool-polygon" data-tool="polygon" title="Measure an area: click the corners, double-click to finish. Area updates live; saved as a closed track (F7)">Measure Area</button>
+      <button data-cmd="tool-grid" data-tool="grid" title="Click a base point, then set spacing and size to lay out a grid of points to trace (F5)">+ Survey Grid</button>
+    </div>
+    <div class="group">
+      <button data-cmd="undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button data-cmd="redo" title="Redo (Ctrl+Y)">Redo</button>
+      <button data-cmd="delete" title="Delete selected (Del)">Delete</button>
+    </div>
+    <div class="group">
+      <button data-cmd="trk2rte" title="Convert selected tracks to routes">Track → Route</button>
+      <button data-cmd="rte2trk" title="Convert selected routes to tracks">Route → Track</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="group">
+      <label>Map <select id="basemap"></select></label>
+      <label title="Draw the NOAA chart on top of the base map"><input type="checkbox" id="overlayOn"> Chart overlay</label>
+      <input type="range" id="overlayOpacity" min="10" max="100" value="60" title="Chart overlay opacity">
+      <label title="Show or hide all name labels (Ctrl+L). View menu: waypoint, route and track labels separately (Ctrl+1 / 2 / 3)"><input type="checkbox" id="labelsOn"> Labels</label>
+      <label>Position <select id="coordFmt">
+        <option value="ddm">DD° MM.MMMM'</option>
+        <option value="dd">DD.DDDDDD°</option>
+        <option value="dms">DD° MM' SS.S"</option>
+      </select></label>
+    </div>
+  </div>
+
+  <div id="main">
+    <div id="sidebar">
+      <div id="tabs">
+        <button data-tab="w">Waypoints <span id="cnt-w">0</span></button>
+        <button data-tab="r">Routes <span id="cnt-r">0</span></button>
+        <button data-tab="t">Tracks <span id="cnt-t">0</span></button>
+      </div>
+      <input id="filter" type="search" placeholder="Filter by name…">
+      <div id="list" tabindex="0"></div>
+      <div id="props"></div>
+    </div>
+    <div id="map"></div>
+    <div id="measure" class="hidden"></div>
+    <div id="gridbar" class="hidden">
+      <div id="grid-info"></div>
+      <div class="gridrow">
+        <span class="lbl">Rotate</span>
+        <button data-rot="-5" title="Counterclockwise 5°">⟲ 5°</button>
+        <button data-rot="-1" title="Counterclockwise 1° ( [ key )">⟲ 1°</button>
+        <button data-rot="-0.1" title="Counterclockwise 0.1° ( Shift+[ )">⟲ 0.1°</button>
+        <input id="grid-heading" type="number" min="0" max="360" step="0.1" title="Grid heading, degrees true">
+        <span class="lbl">°T</span>
+        <button data-rot="0.1" title="Clockwise 0.1° ( Shift+] )">0.1° ⟳</button>
+        <button data-rot="1" title="Clockwise 1° ( ] key )">1° ⟳</button>
+        <button data-rot="5" title="Clockwise 5°">5° ⟳</button>
+      </div>
+      <div class="gridrow">
+        <button id="grid-settings">Spacing &amp; size…</button>
+        <span class="spacer"></span>
+        <button id="grid-cancel">Cancel</button>
+        <button id="grid-create" class="ok">Create points</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="status">
+    <span id="st-msg">Ready</span>
+    <span class="spacer"></span>
+    <span id="st-pos"></span>
+  </div>
+
+  <div id="modal" class="hidden"><div id="modal-box"></div></div>
+  <datalist id="symbols"></datalist>
+
+  <script src="../node_modules/leaflet/dist/leaflet.js"></script>
+  <script src="gpx.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
