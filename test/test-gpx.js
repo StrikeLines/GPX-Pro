@@ -261,6 +261,32 @@ test('polygons round-trip through GPX as closed tracks of type Polygon', () => {
   assert.ok(!plain.polygon);
 });
 
+test('folders round-trip: waypoint folders, empty folders and folder order', () => {
+  const d = GPX.parse(SAMPLE);
+  const w = d.waypoints[0];
+  w.folder = 'Reefs & <Wrecks>';
+  const extra = { id: 'x', lat: 30, lon: -87, ele: null, time: '', name: 'Loose', cmt: '', desc: '', sym: '', type: '', ext: '', folder: 'Spots' };
+  const xml = GPX.serialize({ waypoints: [w, extra], routes: [], tracks: [], folders: ['Empty one', 'Reefs & <Wrecks>'] });
+  const back = GPX.parse(xml);
+  assert.deepStrictEqual(back.folders, ['Empty one', 'Reefs & <Wrecks>', 'Spots']);
+  assert.strictEqual(back.waypoints[0].folder, 'Reefs & <Wrecks>');
+  assert.strictEqual(back.waypoints[1].folder, 'Spots');
+  // the Garmin extension next to ours survives, and ours is not kept in ext as well
+  assert.ok(back.waypoints[0].ext.includes('Depth') && !back.waypoints[0].ext.includes('folder'));
+  assert.ok(!back.waypoints[1].ext);
+  assert.ok(/xmlns:gpxpro="[^"]+"/.test(xml) && (xml.match(/<gpxpro:folder>/g) || []).length === 5);
+  // stable on a second pass
+  assert.strictEqual(GPX.serialize(back, { time: 'T' }), GPX.serialize(GPX.parse(GPX.serialize(back, { time: 'T' })), { time: 'T' }));
+});
+
+test('files without folders stay free of GPX Pro extensions', () => {
+  const d = GPX.parse(SAMPLE);
+  assert.deepStrictEqual(d.folders, []);
+  assert.ok(d.waypoints.every((w) => w.folder === ''));
+  const xml = GPX.serialize(d);
+  assert.ok(!/gpxpro/.test(xml));
+});
+
 for (const f of process.argv.slice(2)) {
   test('round trip of ' + path.basename(f), () => {
     const d1 = GPX.parse(fs.readFileSync(f, 'utf8'));

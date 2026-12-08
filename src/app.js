@@ -20,6 +20,7 @@
 
   const state = {
     waypoints: [], routes: [], tracks: [],
+    folders: [],         // waypoint folders in list order: { name, open }; waypoint.folder holds the name
     sel: new Set(),      // keys "w:id", "r:id", "t:id" in the order they were selected
     anchor: null,        // last clicked key, for shift-range selection in the list
     vertex: null,        // { si, i } selected point of the single selected route/track
@@ -35,6 +36,7 @@
     labels: null, // { w, r, t } name labels per feature type
     customLayers: [], view: { lat: 29.6, lon: -86.2, zoom: 7 },
     grid: { units: 'm', spacing: 50, cols: 10, rows: 10, heading: 0, anchor: 'corner', sym: 'Waypoint' },
+    wptSort: { by: 'manual', desc: false }, // order of the waypoint list, see sortWaypoints
   }, loadSettings());
   if (!settings.labels) { const on = settings.labelsOn !== false; settings.labels = { w: on, r: on, t: on }; } // labelsOn: versions before 1.3
   // Until 1.6 the default map was satellite, and every install saved it with the map view. Move those
@@ -100,7 +102,7 @@
 
   const undoStack = [];
   const redoStack = [];
-  const snapshot = () => structuredClone({ waypoints: state.waypoints, routes: state.routes, tracks: state.tracks });
+  const snapshot = () => structuredClone({ waypoints: state.waypoints, routes: state.routes, tracks: state.tracks, folders: state.folders });
 
   /** Call before every change to the document. */
   function checkpoint() {
@@ -292,7 +294,52 @@
     layerOf.set(key, layer);
   }
 
+  // ------------------------------------------------------------------ waypoint symbol icons
+
+  // Each distinct <sym> name gets its own colour and shape (see symbols.js). symIcons is rebuilt from the
+  // document whenever the map or list is drawn, so new and edited symbols are picked up.
+  let symIcons = Symbols.assign([]);
+  const updateSymIcons = () => { symIcons = Symbols.assign(state.waypoints.map((w) => w.sym)); };
+  const symStyle = (w) => Symbols.style(symIcons.iconOf(w.sym));
+  const WPT_R = 5, WPT_R_SEL = 7;
+  const symSvgCache = new Map();
+  function setSymIcon(el, sym) { // fills el with the icon for a symbol name
+    const i = symIcons.iconOf(sym);
+    if (!symSvgCache.has(i)) symSvgCache.set(i, Symbols.svg(i, 14));
+    el.innerHTML = symSvgCache.get(i); // markup built by symbols.js from its own constants, no user text
+    el.title = (sym || '').trim() ? 'Symbol: ' + sym.trim() : 'No symbol';
+    return el;
+  }
+  const symIcon = (sym) => setSymIcon(h('span', { class: 'sym' }), sym);
+
+  // A circle marker drawn as the waypoint's symbol shape on the shared canvas.
+  L.Canvas.include({
+    _updateSymbol(layer) {
+      if (!this._drawing || layer._empty()) return;
+      const p = layer._point, ctx = this._ctx, r = Math.max(layer._radius, 1);
+      const pts = Symbols.outline(layer.options.shape);
+      ctx.beginPath();
+      if (!pts) ctx.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+      else {
+        pts.forEach(([x, y], i) => (i ? ctx.lineTo(p.x + x * r, p.y + y * r) : ctx.moveTo(p.x + x * r, p.y + y * r)));
+        ctx.closePath();
+      }
+      ctx.lineJoin = 'round';
+      this._fillStroke(ctx, layer);
+    },
+  });
+  const SymbolMarker = L.CircleMarker.extend({
+    _reach() { return Symbols.reach(this.options.shape); },
+    _updatePath() { this._renderer._updateSymbol(this); },
+    _updateBounds() {
+      const r = this._radius * this._reach() + this.options.weight, w = this._clickTolerance();
+      this._pxBounds = L.bounds(this._point.subtract([r + w, r + w]), this._point.add([r + w, r + w]));
+    },
+    _containsPoint(p) { return p.distanceTo(this._point) <= this._radius * this._reach() + this._clickTolerance(); },
+  });
+
   function renderMap() {
+    updateSymIcons();
     objLayer.clearLayers();
     layerOf.clear();
     for (const t of state.tracks) {
@@ -309,9 +356,10 @@
     }
     for (const w of state.waypoints) {
       const k = keyOf('w', w), s = state.sel.has(k);
-      bindObject(L.circleMarker([w.lat, w.lon], {
-        renderer: canvas, radius: s ? 7 : 5, color: '#111', weight: 1.5,
-        fillColor: s ? COLORS.sel : COLORS.w, fillOpacity: 1,
+      const st = symStyle(w);
+      bindObject(new SymbolMarker([w.lat, w.lon], {
+        renderer: canvas, radius: s ? WPT_R_SEL : WPT_R, color: '#111', weight: 1.5, shape: st.shape,
+        fillColor: s ? COLORS.sel : st.color, fillOpacity: 1,
       }), k, w.name);
     }
     renderLabels();
@@ -355,7 +403,7 @@
     const inView = state.waypoints.filter((w) => b.contains([w.lat, w.lon]));
     const obstacles = inView.map((w) => {
       const p = px(w);
-      return { x: p.x, y: p.y, r: state.sel.has(keyOf('w', w)) ? 8.5 : 6.5 }; // dot radius + outline
+      return { x: p.x, y: p.y, r: (state.sel.has(keyOf('w', w)) ? WPT_R_SEL : WPT_R) * Symbols.reach(symStyle(w).shape) + 1.5 }; // marker + outline
     });
     // Labels take clicks, so keep them off the drag handles of the selected route / track.
     const f = single();
@@ -391,7 +439,7 @@
       for (const w of inView) {
         if (!w.name) continue;
         const k = keyOf('w', w);
-        add(k, w, w.name, 'lw', false, state.sel.has(k) ? 9 : 7);
+        add(k, w, w.name, 'lw', false, (state.sel.has(k) ? WPT_R_SEL : WPT_R) * Symbols.reach(symStyle(w).shape) + 2); // clear of the marker
         if (cands.length >= MAX_LABEL_CANDIDATES) break; // far too dense to read anyway; zoom in
       }
     }
@@ -549,6 +597,8 @@
     state.anchor = key;
     state.vertex = null;
     state.tab = key[0];
+    const fo = key[0] === 'w' && state.sel.has(key) && folderByName((find(key) || { obj: {} }).obj.folder);
+    if (fo) fo.open = true; // so its row can be seen
     refresh();
     const row = $('#list .row.sel');
     if (row) row.scrollIntoView({ block: 'nearest' });
@@ -572,27 +622,50 @@
     ctxMenu = null;
   }
 
-  /** Copy / Edit / Delete for the item under the cursor (x, y: page coordinates). */
+  /** A menu at x, y (page coordinates). items: [label, hint, fn, cls] */
+  function showMenu(title, items, x, y) {
+    closeCtxMenu();
+    const item = ([label, hint, fn, cls]) => h('button', {
+      class: 'ctx-item' + (cls ? ' ' + cls : ''), role: 'menuitem',
+      onclick: () => { closeCtxMenu(); fn(); },
+    }, h('span', {}, label), h('span', { class: 'ctx-hint' }, hint || ''));
+    ctxMenu = h('div', { id: 'ctxmenu', role: 'menu', oncontextmenu: (e) => e.preventDefault() },
+      h('div', { class: 'ctx-title' }, title), items.map(item));
+    document.body.append(ctxMenu);
+    const r = ctxMenu.getBoundingClientRect(); // keep it on screen
+    ctxMenu.style.left = Math.max(0, Math.min(x, innerWidth - r.width - 4)) + 'px';
+    ctxMenu.style.top = Math.max(0, Math.min(y, innerHeight - r.height - 4)) + 'px';
+    ctxMenu.querySelector('button').focus();
+  }
+
+  /** Copy / Edit / Zoom To / Move to Folder / convert / Delete for the item under the cursor (on the map or in the list). */
   function openCtxMenu(key, x, y) {
     closeCtxMenu();
     if (state.tool !== 'select' || !find(key)) return;
     if (!state.sel.has(key)) select(key); // an item outside the selection is selected on its own first
     const n = state.sel.size, f = single();
     const title = f ? TYPE_NAME[f.type] + ': ' + (f.obj.name || '(unnamed)') : plural(n, 'item') + ' selected';
-    const item = (label, hint, fn, cls) => h('button', {
-      class: 'ctx-item' + (cls ? ' ' + cls : ''), role: 'menuitem',
-      onclick: () => { closeCtxMenu(); fn(); },
-    }, h('span', {}, label), h('span', { class: 'ctx-hint' }, hint));
-    ctxMenu = h('div', { id: 'ctxmenu', role: 'menu', oncontextmenu: (e) => e.preventDefault() },
-      h('div', { class: 'ctx-title' }, title),
-      item('Copy', 'Ctrl+C', cmdCopy),
-      item('Edit', 'Enter', focusProps),
-      item('Delete', 'Del', cmdDelete, 'danger'));
-    document.body.append(ctxMenu);
-    const r = ctxMenu.getBoundingClientRect(); // keep it on screen
-    ctxMenu.style.left = Math.max(0, Math.min(x, innerWidth - r.width - 4)) + 'px';
-    ctxMenu.style.top = Math.max(0, Math.min(y, innerHeight - r.height - 4)) + 'px';
-    ctxMenu.querySelector('button').focus();
+    showMenu(title, [
+      ['Copy', 'Ctrl+C', cmdCopy],
+      ['Edit', 'Enter', focusProps],
+      ['Zoom To', '', () => zoomTo(selected())],
+      selected('w').length ? ['Move to Folder…', 'Ctrl+M', cmdMoveToFolder] : null,
+      selected('t').length ? ['Track → Route…', '', cmdTrackToRoute] : null,
+      selected('r').length ? ['Route → Track', '', cmdRouteToTrack] : null,
+      ['Delete', 'Del', cmdDelete, 'danger'],
+    ].filter(Boolean), x, y);
+  }
+
+  function openFolderMenu(name, x, y) {
+    if (!folderByName(name)) return;
+    const n = inFolder(name).length;
+    showMenu('Folder: ' + name + ' (' + plural(n, 'waypoint') + ')', [
+      ['Export Folder…', '', () => exportFolder(name)],
+      ['Select Waypoints', 'Click', () => selectFolder(name)],
+      ['Zoom To', '', () => zoomTo(inFolder(name).map((w) => ({ type: 'w', obj: w })))],
+      ['Rename', 'Dbl-click', () => editFolderName(name)],
+      ['Delete Folder…', '', () => deleteFolder(name), 'danger'],
+    ], x, y);
   }
 
   // Close it on a click elsewhere, Esc, or when the map moves; arrow keys walk the items.
@@ -655,6 +728,7 @@
     if (!n) return status('Nothing to paste');
     checkpoint();
     state.waypoints.push(...d.waypoints); state.routes.push(...d.routes); state.tracks.push(...d.tracks);
+    addFolders(d.folders);
     state.sel = new Set([].concat(d.waypoints.map((o) => keyOf('w', o)), d.routes.map((o) => keyOf('r', o)), d.tracks.map((o) => keyOf('t', o))));
     state.tab = d.waypoints.length ? 'w' : d.routes.length ? 'r' : 't';
     state.vertex = null;
@@ -701,12 +775,14 @@
   function renderList() {
     for (const t of 'wrt') $('#cnt-' + t).textContent = state[TYPES[t]].length.toLocaleString();
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
+    $('#listbar').classList.toggle('hidden', state.tab !== 'w');
     const list = $('#list');
     list.textContent = '';
+    if (state.tab === 'w') return renderWaypointList(list);
     const items = visibleList();
     if (!items.length) {
       list.append(h('div', { class: 'empty' }, state.filter ? 'Nothing matches the filter.' :
-        'No ' + TYPES[state.tab] + ' yet. Open or import a GPX file, or use the + buttons in the toolbar.'));
+        'No ' + TYPES[state.tab] + ' yet. Open or import a GPX file, or use the New menu.'));
       return;
     }
     const frag = document.createDocumentFragment();
@@ -716,19 +792,344 @@
         h('span', { class: 'nm' }, o.name || '(unnamed)'),
         h('span', { class: 'info' }, listInfo(state.tab, o))));
     });
-    if (items.length > MAX_LIST_ROWS) {
-      frag.append(h('div', { class: 'empty' }, 'Showing the first ' + MAX_LIST_ROWS.toLocaleString() + ' of ' +
-        items.length.toLocaleString() + '. Use the filter to narrow the list.'));
-    }
+    if (items.length > MAX_LIST_ROWS) frag.append(tooManyRows(items.length));
     list.append(frag);
   }
 
+  const tooManyRows = (n) => h('div', { class: 'empty' }, 'Showing the first ' + MAX_LIST_ROWS.toLocaleString() + ' of ' +
+    n.toLocaleString() + '. Use the filter to narrow the list.');
+
+  // ------------------------------------------------------------------ waypoint folders and sorting
+
+  // Folders group waypoints in the list. A waypoint is in at most one folder (waypoint.folder holds its
+  // name, '' for none); state.folders keeps the folders in list order, empty ones too. Both are saved in
+  // the GPX file as GPX Pro extensions, see gpx.js.
+  const folderByName = (n) => state.folders.find((f) => f.name === n);
+  const inFolder = (n) => state.waypoints.filter((w) => (w.folder || '') === n);
+  function addFolders(names) {
+    for (const n of names) if (n && !folderByName(n)) state.folders.push({ name: n, open: true });
+  }
+  function uniqueFolderName(base, except) {
+    const taken = (n) => state.folders.some((f) => f !== except && f.name.toLowerCase() === n.toLowerCase());
+    if (!taken(base)) return base;
+    for (let i = 2; ; i++) if (!taken(base + ' ' + i)) return base + ' ' + i;
+  }
+  const FOLDER_SVG = '<svg width="15" height="13" viewBox="0 0 15 13" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3l1.5 1.5h5.5A1.5 1.5 0 0 1 14 4v6.5a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 1 10.5z" fill="#d9a441" stroke="#8a6420"/></svg>';
+  const folderIcon = () => { const el = h('span', { class: 'ficon' }); el.innerHTML = FOLDER_SVG; return el; };
+
+  const SORTS = { manual: 'Manual order', name: 'Name', sym: 'Symbol', time: 'Time', ele: 'Elevation', lat: 'Latitude', lon: 'Longitude' };
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  /** The waypoints in the list's order. Manual order is the document order, which drag and drop changes. */
+  function sortWaypoints(arr) {
+    const { by, desc } = settings.wptSort;
+    if (by === 'manual' || !SORTS[by]) return arr;
+    const val = { name: (w) => w.name, sym: (w) => w.sym, time: (w) => w.time, ele: (w) => w.ele, lat: (w) => w.lat, lon: (w) => w.lon }[by];
+    const missing = (v) => v === null || v === undefined || v === '' || (typeof v === 'number' && !isFinite(v));
+    const byName = (a, b) => collator.compare(a.name || '', b.name || '');
+    return arr.slice().sort((a, b) => {
+      const x = val(a), y = val(b);
+      if (missing(x) || missing(y)) return missing(x) - missing(y) || byName(a, b); // blanks last either way
+      const c = typeof x === 'number' ? x - y : collator.compare(x, y);
+      return (desc ? -c : c) || byName(a, b);
+    });
+  }
+
+  /** Waypoints by folder as shown: [{ folder (null: not in a folder), items }], filtered and sorted. */
+  function waypointGroups() {
+    const q = state.filter.trim().toLowerCase();
+    const of = new Map(state.folders.map((f) => [f.name, []]));
+    const loose = [];
+    for (const w of state.waypoints) {
+      if (q && !(w.name || '').toLowerCase().includes(q)) continue;
+      (of.get(w.folder) || loose).push(w);
+    }
+    return state.folders.filter((f) => !q || of.get(f.name).length)
+      .map((f) => ({ folder: f, items: sortWaypoints(of.get(f.name)) }))
+      .concat([{ folder: null, items: sortWaypoints(loose) }]);
+  }
+
+  function renderWaypointList(list) {
+    $('#wptSort').value = settings.wptSort.by;
+    $('#wptSortDir').textContent = settings.wptSort.desc ? '↓' : '↑';
+    $('#wptSortDir').disabled = settings.wptSort.by === 'manual';
+    const groups = waypointGroups();
+    const shown = groups.reduce((n, g) => n + g.items.length, 0);
+    if (!shown && !groups.some((g) => g.folder)) {
+      list.append(h('div', { class: 'empty' }, state.filter ? 'Nothing matches the filter.' :
+        'No waypoints yet. Open or import a GPX file, or use the New menu.'));
+      return;
+    }
+    const counts = new Map();
+    for (const w of state.waypoints) counts.set(w.folder || '', (counts.get(w.folder || '') || 0) + 1);
+    const frag = document.createDocumentFragment();
+    let rows = 0;
+    for (const g of groups) {
+      const f = g.folder, open = !f || f.open || !!state.filter.trim();
+      if (f) {
+        frag.append(h('div', { class: 'frow' + (open ? ' open' : ''), 'data-folder': f.name, title: f.name },
+          h('span', { class: 'caret', title: open ? 'Collapse' : 'Expand' }, open ? '▾' : '▸'),
+          folderIcon(), h('span', { class: 'nm' }, f.name),
+          h('span', { class: 'info' }, (counts.get(f.name) || 0).toLocaleString())));
+      }
+      if (!open) continue;
+      for (const w of g.items) {
+        if (rows++ >= MAX_LIST_ROWS) break;
+        const key = keyOf('w', w);
+        frag.append(h('div', { class: 'row' + (f ? ' in' : '') + (state.sel.has(key) ? ' sel' : ''), 'data-key': key, draggable: 'true' },
+          symIcon(w.sym), h('span', { class: 'nm' }, w.name || '(unnamed)'), h('span', { class: 'info' }, listInfo('w', w))));
+      }
+    }
+    if (rows > MAX_LIST_ROWS) frag.append(tooManyRows(shown));
+    if (state.folders.length) frag.append(h('div', { class: 'droptail' }, 'Drop here to take waypoints out of their folder'));
+    list.append(frag);
+  }
+
+  const listRow = (sel) => [...$('#list').querySelectorAll(sel)];
+  const folderRow = (n) => listRow('.frow').find((r) => r.dataset.folder === n);
+
+  function cmdNewFolder() {
+    if (state.tool !== 'select') setTool('select');
+    state.tab = 'w';
+    state.filter = ''; $('#filter').value = ''; // the new, empty folder must be visible to be named
+    checkpoint();
+    const name = uniqueFolderName('New Folder');
+    state.folders.unshift({ name, open: true });
+    renderList();
+    editFolderName(name);
+    status('Type a name for the folder and press Enter');
+  }
+
+  /** Name a folder in place: its name becomes a text box with the name selected. */
+  function editFolderName(name) {
+    const row = folderRow(name);
+    if (!row) return;
+    row.scrollIntoView({ block: 'nearest' });
+    const inp = h('input', { type: 'text', class: 'fname', spellcheck: 'false' });
+    inp.value = name;
+    row.querySelector('.nm').replaceWith(inp);
+    row.draggable = false;
+    inp.focus();
+    inp.select();
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      const v = inp.value.trim();
+      if (save && v && v !== name) renameFolder(name, v); else renderList();
+    };
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', () => finish(true));
+    for (const ev of ['click', 'dblclick', 'mousedown', 'contextmenu']) inp.addEventListener(ev, (e) => e.stopPropagation());
+  }
+
+  function renameFolder(from, to) {
+    const f = folderByName(from);
+    if (!f) return;
+    const name = uniqueFolderName(to, f);
+    checkpoint();
+    f.name = name;
+    for (const w of state.waypoints) if (w.folder === from) w.folder = name;
+    refresh();
+    status('Folder renamed to "' + name + '"' + (name !== to ? ' (a folder called "' + to + '" already exists)' : ''));
+  }
+
+  async function deleteFolder(name) {
+    const ws = inFolder(name);
+    let dropWaypoints = false;
+    if (ws.length) {
+      const r = await dialog({
+        title: 'Delete folder', ok: 'Delete folder',
+        text: '"' + name + '" holds ' + plural(ws.length, 'waypoint') + '.',
+        fields: [{ id: 'what', label: 'Its waypoints', type: 'select', value: 'keep',
+          options: [['keep', 'Keep them, out of any folder'], ['delete', 'Delete them too']] }],
+      });
+      if (!r) return;
+      dropWaypoints = r.what === 'delete';
+    }
+    checkpoint();
+    state.folders = state.folders.filter((f) => f.name !== name);
+    if (dropWaypoints) state.waypoints = state.waypoints.filter((w) => w.folder !== name);
+    else ws.forEach((w) => { w.folder = ''; });
+    state.sel = new Set([...state.sel].filter(find));
+    refresh();
+    status('Deleted folder "' + name + '"' + (ws.length ? (dropWaypoints ? ' and ' : ', keeping ') + plural(ws.length, 'waypoint') : '') + ' (Ctrl+Z to undo)');
+  }
+
+  function selectFolder(name, additive) {
+    const keys = inFolder(name).map((w) => keyOf('w', w));
+    if (!additive) state.sel = new Set();
+    keys.forEach((k) => state.sel.add(k));
+    state.vertex = null;
+    state.tab = 'w';
+    refresh();
+    status(keys.length ? 'Selected the ' + plural(keys.length, 'waypoint') + ' in "' + name + '"' : 'Folder "' + name + '" is empty');
+  }
+
+  async function exportFolder(name) {
+    const ws = sortWaypoints(inFolder(name)); // in the order the list shows them
+    if (!ws.length) return status('Folder "' + name + '" is empty');
+    const target = await window.api.saveDialog(name.replace(/[\\/:*?"<>|]/g, '_') + '.gpx');
+    if (!target) return;
+    if (await writeGpx(target, { waypoints: ws, routes: [], tracks: [], folders: [name] })) {
+      status('Exported ' + plural(ws.length, 'waypoint') + ' from "' + name + '" to ' + target);
+    }
+  }
+
+  /**
+   * Move waypoints into a folder ('' for none), creating it if needed. at: { obj, after } puts them
+   * next to that waypoint in the document order (manual drag and drop); otherwise they go after the
+   * folder's last waypoint.
+   */
+  function moveToFolder(ws, name, at) {
+    if (!at) ws = ws.filter((w) => (w.folder || '') !== name);
+    if (!ws.length) return status('Already in ' + (name ? '"' + name + '"' : 'no folder'));
+    checkpoint();
+    if (name && !folderByName(name)) state.folders.unshift({ name, open: true });
+    const moving = new Set(ws);
+    ws = state.waypoints.filter((w) => moving.has(w)); // keep their order
+    const rest = state.waypoints.filter((w) => !moving.has(w));
+    for (const w of ws) w.folder = name;
+    let i;
+    if (at) i = rest.indexOf(at.obj) + (at.after ? 1 : 0);
+    else { i = rest.length; for (let j = rest.length - 1; j >= 0; j--) if ((rest[j].folder || '') === name) { i = j + 1; break; } }
+    rest.splice(i, 0, ...ws);
+    state.waypoints = rest;
+    if (name) folderByName(name).open = true;
+    refresh();
+    status('Moved ' + plural(ws.length, 'waypoint') + (name ? ' to "' + name + '"' : ' out of their folder') + ' (Ctrl+Z to undo)');
+  }
+
+  /** Asks for a folder. Resolves to a folder name ('' for none), { create: name }, or null. */
+  function pickFolder(n) {
+    return new Promise((resolve) => {
+      const box = $('#modal-box');
+      box.textContent = '';
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey, true);
+        $('#modal').classList.add('hidden');
+        modalOpen = false;
+        resolve(v);
+      };
+      const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); } };
+      const opt = (label, value, icon) => h('button', { class: 'fpick', onclick: () => finish(value) }, icon ? folderIcon() : null, h('span', {}, label));
+      const nameInp = h('input', { type: 'text', placeholder: 'New folder name', spellcheck: 'false' });
+      const create = () => { const v = nameInp.value.trim(); if (v) finish({ create: v }); else nameInp.focus(); };
+      nameInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); create(); } });
+      box.append(h('h2', {}, 'Move to folder'),
+        h('p', {}, 'Move ' + plural(n, 'waypoint') + ' to:'),
+        h('div', { class: 'fpicklist' }, state.folders.map((f) => opt(f.name, f.name, true)), opt('No folder', '', false)),
+        h('div', { class: 'fnew' }, nameInp, h('button', { onclick: create }, 'Create folder')),
+        h('div', { class: 'actions' }, h('button', { onclick: () => finish(null) }, 'Cancel')));
+      document.addEventListener('keydown', onKey, true);
+      modalOpen = true;
+      $('#modal').classList.remove('hidden');
+      (state.folders.length ? box.querySelector('.fpick') : nameInp).focus();
+    });
+  }
+
+  async function cmdMoveToFolder() {
+    const ws = selected('w').map((f) => f.obj);
+    if (!ws.length) return status('Select the waypoints to move first');
+    const r = await pickFolder(ws.length);
+    if (r === null) return;
+    let name = r;
+    if (typeof r === 'object') { // a new folder; one of the same name is used if it exists
+      const same = state.folders.find((f) => f.name.toLowerCase() === r.create.toLowerCase());
+      name = same ? same.name : r.create;
+    }
+    moveToFolder(ws, name);
+  }
+
+  // Drag and drop in the waypoint list: drag a waypoint (or the selection it belongs to) onto a folder to
+  // move it there, onto the space at the bottom to take it out of its folder, or between waypoints to
+  // reorder them (in manual order; sorted, a drop on a waypoint moves into that waypoint's folder).
+  const DRAG_TYPE = 'application/x-gpxpro-waypoints';
+  let dragWpts = null, dragRefresh = false;
+
+  function dropTarget(e) {
+    const fr = e.target.closest('.frow');
+    if (fr) return { folder: fr.dataset.folder, el: fr };
+    const row = e.target.closest('.row[data-key]');
+    if (row) {
+      const w = find(row.dataset.key).obj, folder = w.folder || '';
+      if (settings.wptSort.by !== 'manual') return { folder, el: folder ? folderRow(folder) : $('#list .droptail') };
+      const r = row.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+      return { folder, el: row, at: { obj: w, after }, side: after ? 'after' : 'before' };
+    }
+    return { folder: '', el: $('#list .droptail') };
+  }
+  function clearDropMarks() {
+    listRow('.drop-into, .drop-before, .drop-after').forEach((el) => el.classList.remove('drop-into', 'drop-before', 'drop-after'));
+  }
+  function endDrag() {
+    clearDropMarks();
+    $('#list').classList.remove('dragging');
+    dragWpts = null;
+    if (dragRefresh) { dragRefresh = false; refresh(); }
+  }
+
+  $('#list').addEventListener('dragstart', (e) => {
+    const row = e.target.closest && e.target.closest('.row[data-key^="w:"]');
+    if (!row) return;
+    const key = row.dataset.key;
+    if (!state.sel.has(key)) {
+      // select just this one; the list is redrawn once the drag ends, so the dragged row stays put
+      state.sel = new Set([key]); state.anchor = key; state.vertex = null;
+      listRow('.row.sel').forEach((r) => r.classList.remove('sel'));
+      row.classList.add('sel');
+      dragRefresh = true;
+    }
+    dragWpts = selected('w').map((f) => f.obj);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData(DRAG_TYPE, String(dragWpts.length));
+    if (dragWpts.length > 1) {
+      const ghost = h('div', { class: 'dragghost' }, plural(dragWpts.length, 'waypoint'));
+      document.body.append(ghost);
+      e.dataTransfer.setDragImage(ghost, -12, -8);
+      setTimeout(() => ghost.remove());
+    }
+    $('#list').classList.add('dragging');
+  });
+  $('#list').addEventListener('dragover', (e) => {
+    if (!dragWpts) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    const t = dropTarget(e);
+    clearDropMarks();
+    if (t.el) t.el.classList.add(t.side ? 'drop-' + t.side : 'drop-into');
+  });
+  $('#list').addEventListener('drop', (e) => {
+    if (!dragWpts) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const ws = dragWpts, t = dropTarget(e);
+    dragRefresh = false;
+    endDrag(); // the source row may be redrawn away, and dragend is not seen then
+    if (t.at && ws.includes(t.at.obj)) return refresh(); // dropped onto itself
+    moveToFolder(ws, t.folder, t.at);
+  });
+  $('#list').addEventListener('dragend', endDrag);
+
   function onListClick(e) {
+    const fr = e.target.closest('.frow');
+    if (fr) {
+      const f = folderByName(fr.dataset.folder);
+      if (!f) return;
+      if (e.target.closest('.caret')) { f.open = !f.open; renderList(); return; }
+      return selectFolder(f.name, e.ctrlKey || e.shiftKey);
+    }
     const row = e.target.closest('.row');
     if (!row) return;
     const key = row.dataset.key;
     if (e.shiftKey && state.anchor && state.anchor[0] === state.tab) {
-      const keys = visibleList().map((o) => keyOf(state.tab, o));
+      const keys = listRow('.row[data-key]').map((r) => r.dataset.key); // in the order shown
       const a = keys.indexOf(state.anchor), b = keys.indexOf(key);
       if (a >= 0 && b >= 0) {
         if (!e.ctrlKey) state.sel.clear();
@@ -766,6 +1167,25 @@
   }
 
   const textField = (label, obj, prop, o) => field(label, obj[prop], (v) => edit(() => { obj[prop] = v.trim(); }), o);
+
+  // The waypoint Symbol field, with the symbol's icon beside it (previewed while typing).
+  function symField(o) {
+    const f = textField('Symbol', o, 'sym', { list: 'symbols' });
+    const inp = f.querySelector('input'), icon = symIcon(o.sym);
+    const wrap = h('div', { class: 'symfield' });
+    inp.replaceWith(wrap);
+    wrap.append(icon, inp);
+    inp.addEventListener('input', () => setSymIcon(icon, inp.value));
+    inp.addEventListener('change', () => setSymIcon(icon, o.sym)); // after the edit, with this document's icons
+    return f;
+  }
+
+  function folderField(o) {
+    const sel = h('select', {}, h('option', { value: '' }, '(none)'), state.folders.map((f) => h('option', { value: f.name }, f.name)));
+    sel.value = o.folder || '';
+    sel.addEventListener('change', () => moveToFolder([o], sel.value));
+    return h('div', { class: 'field' }, h('label', {}, 'Folder'), sel);
+  }
 
   function coordField(label, obj, isLat, after) {
     const prop = isLat ? 'lat' : 'lon';
@@ -821,8 +1241,9 @@
       box.append(h('h3', {}, 'Waypoint'),
         textField('Name', o, 'name'),
         coordField('Latitude', o, true), coordField('Longitude', o, false),
+        symField(o), // the most used fields first, so a short panel still shows them
+        folderField(o),
         eleField(o),
-        textField('Symbol', o, 'sym', { list: 'symbols' }),
         textField('Comment', o, 'cmt'),
         textField('Description', o, 'desc', { area: true }),
         textField('Type', o, 'type'),
@@ -1089,7 +1510,7 @@
     checkpoint();
     const w = { id: GPX.uid(), lat, lon, ele: null, time: new Date().toISOString(),
       name: name || 'WPT' + String(nextName(state.waypoints, 'WPT')).padStart(3, '0'),
-      cmt: '', desc: '', sym: 'Waypoint', type: '', ext: '' };
+      cmt: '', desc: '', sym: 'Waypoint', type: '', ext: '', folder: '' };
     state.waypoints.push(w);
     state.sel = new Set([keyOf('w', w)]);
     state.tab = 'w';
@@ -1300,7 +1721,7 @@
     setTool('select'); // also removes the preview
     selectNew('w', made);
     status('Created ' + plural(made.length, 'grid point') + ' (' + made[0].name + ' to ' + made[made.length - 1].name +
-      '). Use Create New > Route (F3) to trace them - clicks snap to the points.');
+      '). Use New > Route (F3) to trace them - clicks snap to the points.');
   }
 
   /** Nearest waypoint within a few pixels of a click, for tracing routes and tracks over points. */
@@ -1321,7 +1742,7 @@
 
   async function loadFiles(files, replace) {
     if (!files.length) return;
-    const add = { waypoints: [], routes: [], tracks: [] };
+    const add = { waypoints: [], routes: [], tracks: [], folders: [] };
     const problems = [];
     let skipped = 0;
     for (const f of files) {
@@ -1331,6 +1752,7 @@
         add.waypoints.push(...d.waypoints);
         add.routes.push(...d.routes);
         add.tracks.push(...d.tracks);
+        add.folders.push(...d.folders);
         skipped += d.skipped;
       } catch (e) {
         problems.push(f.name + ': ' + e.message);
@@ -1340,12 +1762,15 @@
     if (loaded) {
       if (replace) {
         state.waypoints = add.waypoints; state.routes = add.routes; state.tracks = add.tracks;
+        state.folders = [];
+        addFolders(add.folders);
         state.file = files[0].path;
         undoStack.length = 0; redoStack.length = 0;
         setDirty(false);
       } else {
         checkpoint();
         state.waypoints.push(...add.waypoints); state.routes.push(...add.routes); state.tracks.push(...add.tracks);
+        addFolders(add.folders); // folders of the same name are merged
       }
       state.sel.clear();
       state.vertex = null;
@@ -1375,7 +1800,7 @@
 
   async function cmdNew() {
     if (!(await confirmDiscard())) return;
-    state.waypoints = []; state.routes = []; state.tracks = [];
+    state.waypoints = []; state.routes = []; state.tracks = []; state.folders = [];
     state.sel.clear(); state.vertex = null; state.file = null;
     undoStack.length = 0; redoStack.length = 0;
     setDirty(false);
@@ -1404,7 +1829,7 @@
       target = await window.api.saveDialog(state.file || 'untitled.gpx');
       if (!target) return;
     }
-    if (await writeGpx(target, state)) {
+    if (await writeGpx(target, { waypoints: state.waypoints, routes: state.routes, tracks: state.tracks, folders: state.folders.map((f) => f.name) })) {
       state.file = target;
       setDirty(false);
       status('Saved ' + target);
@@ -1641,19 +2066,22 @@
   function cmdHelp() {
     return alertBox('Quick help', [
       'FILES  Open replaces the document; Import merges more GPX files into it. You can also drag GPX files onto the window. Export writes everything or just the selection, and lets you choose waypoints, routes and/or tracks.',
-      'CREATE  Create New menu: Waypoint (F2): click the map. Route (F3) / Track (F4): click each point, double-click or Enter to finish. Waypoint from Coordinates types one in. Esc or F1 returns to Select.',
+      'CREATE  New menu: Waypoint (F2): click the map. Route (F3) / Track (F4): click each point, double-click or Enter to finish. Waypoint from Coordinates types one in; Waypoint Folder (Ctrl+Shift+N) adds a folder. Esc or F1 returns to Select. (File > New starts a new document.)',
       'MEASURE  Measure Line and Measure Area: click the points, double-click or Enter to finish. The panel at the bottom of the map shows length, or area and perimeter, live while you draw and while you drag handles afterwards. Lines are saved as tracks and polygons as closed tracks, so they are listed under Tracks and go into GPX files like everything else.',
-      'SURVEY GRID  + Survey Grid: click the base point, enter the point spacing and the width and height in points, then rotate the preview with the buttons, the [ and ] keys (Shift for 0.1°) or by dragging the blue dot. Drag the yellow dot to move it. Create points adds them as waypoints. Then use Create New > Route (F3) and click the points in order; clicks snap to them.',
-      'EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. Right-click an item on the map for Copy, Edit and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
+      'SURVEY GRID  Tools > Survey Grid (F5): click the base point, enter the point spacing and the width and height in points, then rotate the preview with the buttons, the [ and ] keys (Shift for 0.1°) or by dragging the blue dot. Drag the yellow dot to move it. Create points adds them as waypoints. Then use New > Route (F3) and click the points in order; clicks snap to them.',
+      'EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Track → Route / Route → Track and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
       'LABELS  View menu: turn waypoint, route and track name labels on or off separately (Ctrl+1, Ctrl+2, Ctrl+3). Ctrl+L or the Labels box in the toolbar switches them all. Labels are placed around their points so that they never overlap; where points are crowded only some are labelled, and more appear as you zoom in. Selected items are always labelled first.',
+      'SYMBOLS  Each waypoint symbol name in the document gets its own colour and shape, on the map, in the list and beside the Symbol field, so waypoints with the same symbol look alike. The icon does not picture what the symbol means; the same name always gets the same icon. Waypoints with no symbol, or the symbol Waypoint, are red dots. The symbol text in the file is not changed.',
+      'FOLDERS  New Folder (above the waypoint list, or Ctrl+Shift+N) adds a folder and lets you type its name. Drag waypoints onto a folder to move them in, or to the space at the bottom of the list to take them out; Ctrl/Shift-click first to drag several. Or right-click the selection > Move to Folder (Ctrl+M) to pick a folder or make a new one. Click a folder to select its waypoints, click its arrow to open or close it, double-click to rename. Right-click a folder to export just its waypoints, rename or delete it. Folders are saved in the GPX file; other programs ignore them.',
+      'SORT  The Sort list orders waypoints by name, symbol, time, elevation, latitude or longitude, and the arrow button reverses it. In Manual order you can drag waypoints up and down to reorder them; that order is the order in the saved file.',
       'SELECT  Ctrl-click adds to the selection; Shift-click in the list selects a range. Del deletes. Ctrl+Z / Ctrl+Y undo and redo.',
-      'CONVERT  Track → Route writes a navigable route: every route point gets a unique name and a symbol, and long tracks can be thinned to a maximum point count. Route → Track does the reverse.',
+      'CONVERT  Convert menu, or right-click a track or route. Track → Route writes a navigable route: every route point gets a unique name and a symbol, and long tracks can be thinned to a maximum point count. Route → Track does the reverse.',
     ].join('\n\n'));
   }
 
   const COMMANDS = {
     new: cmdNew, open: cmdOpen, import: cmdImport, save: () => cmdSave(false), saveas: () => cmdSave(true), export: cmdExport,
-    undo, redo, delete: cmdDelete,
+    undo, redo, delete: cmdDelete, 'new-folder': cmdNewFolder, 'move-to-folder': cmdMoveToFolder,
     selectall: () => { state.sel = new Set(visibleList().map((o) => keyOf(state.tab, o))); state.vertex = null; refresh(); },
     'tool-select': () => setTool('select'), 'tool-waypoint': () => setTool('waypoint'),
     'tool-route': () => setTool('route'), 'tool-track': () => setTool('track'), 'tool-grid': () => setTool('grid'),
@@ -1686,9 +2114,70 @@
   });
   $('#list').addEventListener('click', onListClick);
   $('#list').addEventListener('dblclick', (e) => {
+    const fr = e.target.closest('.frow');
+    if (fr) { if (!e.target.closest('.caret')) editFolderName(fr.dataset.folder); return; }
     const row = e.target.closest('.row');
     if (row) zoomTo([find(row.dataset.key)].filter(Boolean));
   });
+  $('#list').addEventListener('contextmenu', (e) => {
+    const fr = e.target.closest('.frow'), row = e.target.closest('.row[data-key]');
+    if (!fr && !row) return;
+    e.preventDefault();
+    if (fr) openFolderMenu(fr.dataset.folder, e.clientX, e.clientY);
+    else openCtxMenu(row.dataset.key, e.clientX, e.clientY);
+  });
+  $('#newFolder').addEventListener('click', cmdNewFolder);
+
+  // The divider between the list and the properties panel: drag it (or use the arrow keys on it) to give
+  // the list more or less room; the height is remembered. Double-click returns to the default split.
+  const LIST_MIN = 90, PROPS_MIN = 70; // LIST_MIN matches #list's min-height
+  function setListHeight(px, save) {
+    const side = $('#sidebar'), list = $('#list');
+    if (px === null) {
+      side.classList.remove('sized');
+      list.style.height = '';
+    } else {
+      const top = list.getBoundingClientRect().top - side.getBoundingClientRect().top;
+      const max = side.clientHeight - top - $('#splitter').offsetHeight - PROPS_MIN;
+      px = Math.round(Math.max(LIST_MIN, Math.min(px, max)));
+      side.classList.add('sized');
+      list.style.height = px + 'px';
+    }
+    if (save) { settings.listHeight = px; saveSettings(); }
+  }
+  $('#splitter').addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const sp = e.currentTarget, y0 = e.clientY, h0 = $('#list').getBoundingClientRect().height;
+    try { sp.setPointerCapture(e.pointerId); } catch (err) { /* the window listeners below do the work */ }
+    sp.classList.add('dragging');
+    document.body.classList.add('resizing');
+    const move = (ev) => setListHeight(h0 + ev.clientY - y0, false);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      sp.classList.remove('dragging');
+      document.body.classList.remove('resizing');
+      setListHeight($('#list').getBoundingClientRect().height, true);
+      map.invalidateSize();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+  $('#splitter').addEventListener('dblclick', () => setListHeight(null, true));
+  $('#splitter').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    e.stopPropagation();
+    setListHeight($('#list').getBoundingClientRect().height + (e.key === 'ArrowDown' ? 1 : -1) * (e.shiftKey ? 100 : 20), true);
+  });
+  if (typeof settings.listHeight === 'number') requestAnimationFrame(() => setListHeight(settings.listHeight, false));
+  window.addEventListener('resize', () => { if (typeof settings.listHeight === 'number') setListHeight(settings.listHeight, false); }); // clamped to fit
+  $('#wptSort').append(...Object.entries(SORTS).map(([v, l]) => h('option', { value: v }, l)));
+  $('#wptSort').addEventListener('change', (e) => { settings.wptSort.by = e.target.value; saveSettings(); renderList(); });
+  $('#wptSortDir').addEventListener('click', () => { settings.wptSort.desc = !settings.wptSort.desc; saveSettings(); renderList(); });
   $('#filter').addEventListener('input', (e) => { state.filter = e.target.value; renderList(); });
 
   $('#basemap').addEventListener('change', (e) => { settings.basemap = e.target.value; applyBasemap(); });
@@ -1718,6 +2207,7 @@
   document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('drop', async (e) => {
     e.preventDefault();
+    if (dragWpts) return endDrag(); // a waypoint dragged out of the list
     const paths = [...e.dataTransfer.files].map((f) => window.api.pathForFile(f)).filter((p) => /\.gpx$/i.test(p));
     if (!paths.length) return status('Drop GPX files to import them');
     receiveFiles(await window.api.readFiles(paths));

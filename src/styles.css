@@ -72,7 +72,20 @@ input.bad { border-color: var(--danger); background: #fde8e7; outline-color: var
 .row .info { color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .empty { color: var(--muted); padding: 14px 10px; }
 
-#props { flex: 1 1 60%; overflow-y: auto; border-top: 1px solid var(--line); padding: 8px; min-height: 120px; }
+#props { flex: 1 1 60%; overflow-y: auto; padding: 8px; min-height: 0; }
+/* divider between the list and the properties panel; dragging it gives the list a fixed height */
+#splitter {
+  flex: none; height: 7px; cursor: row-resize; background: var(--panel);
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); position: relative; outline: none;
+}
+#splitter::after { /* grip */
+  content: ''; position: absolute; left: 50%; top: 2px; width: 36px; height: 1px; margin-left: -18px;
+  border-top: 1px solid var(--muted); border-bottom: 1px solid var(--muted); opacity: .6;
+}
+#splitter:hover, #splitter.dragging, #splitter:focus-visible { background: var(--accent); }
+#splitter:hover::after, #splitter.dragging::after { border-color: #06121c; }
+#sidebar.sized #list { flex: none; }
+body.resizing, body.resizing * { cursor: row-resize !important; user-select: none; }
 #props h3 { margin: 0 0 8px; font-size: 13px; }
 .field { display: grid; grid-template-columns: 82px 1fr; align-items: center; gap: 6px; margin-bottom: 5px; }
 .field label { color: var(--muted); }
@@ -173,3 +186,42 @@ table.pts input { width: 100%; padding: 2px 4px; }
   18%, 54% { box-shadow: inset 0 0 0 3px rgba(63,167,245,.25); background-color: transparent; }
   100% { box-shadow: inset 0 0 0 3px transparent; background-color: transparent; }
 }
+
+/* waypoint symbol icons (symbols.js) */
+.row .sym, .symfield .sym { flex: none; display: inline-flex; align-items: center; width: 14px; }
+.symicon { display: block; }
+.symfield { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.symfield input { flex: 1; }
+
+/* waypoint list bar, folders, drag and drop */
+#listbar { display: flex; align-items: center; gap: 6px; padding: 0 6px 6px; }
+#listbar label { display: flex; align-items: center; gap: 4px; color: var(--muted); margin-left: auto; }
+#listbar select { max-width: 130px; }
+#listbar button { padding: 3px 8px; }
+#wptSortDir { min-width: 28px; }
+.frow {
+  display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 4px; cursor: default;
+  border-bottom: 1px solid #2b3037; background: #22272e; font-weight: 600;
+}
+.frow:hover { background: var(--panel2); }
+.frow .caret { width: 14px; text-align: center; color: var(--muted); cursor: pointer; flex: none; }
+.frow .caret:hover { color: var(--text); }
+.frow .ficon { display: inline-flex; flex: none; }
+.frow .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frow .info { color: var(--muted); font-weight: 400; font-size: 11.5px; }
+.frow input.fname { flex: 1; min-width: 0; padding: 1px 4px; font-weight: 600; }
+.row.in { padding-left: 26px; }
+.row[draggable="true"] { cursor: grab; }
+.droptail { display: none; color: var(--muted); padding: 12px 10px; text-align: center; border: 1px dashed transparent; margin: 4px; }
+#list.dragging .droptail { display: block; border-color: var(--line); }
+.drop-into { outline: 2px solid var(--accent); outline-offset: -2px; background: rgba(61, 139, 255, .18) !important; }
+.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.dragghost {
+  position: fixed; top: -100px; left: 0; padding: 3px 8px; border-radius: 4px;
+  background: var(--accent); color: #fff; font-weight: 600; font-size: 12px;
+}
+.fpicklist { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; margin: 6px 0 10px; }
+.fpick { display: flex; align-items: center; gap: 8px; text-align: left; padding: 5px 8px; }
+.fnew { display: flex; gap: 6px; margin-bottom: 4px; }
+.fnew input { flex: 1; min-width: 0; }

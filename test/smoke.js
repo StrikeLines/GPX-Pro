@@ -32,6 +32,7 @@ const STEPS = `(async () => {
   check('command-line file opened as the document', S.waypoints.length === 3 && S.routes.length === 1 && S.tracks.length === 1 && /sample\\.gpx$/.test(S.file) && !S.dirty);
   check('the NOAA nautical chart is the default map', document.querySelector('#basemap').value === 'noaa');
   check('new waypoint / route / track are not toolbar buttons any more', ['waypoint', 'route', 'track'].every((t) => !document.querySelector('#toolbar [data-tool="' + t + '"]')));
+  check('survey grid and track / route conversion are not toolbar buttons either', ['tool-grid', 'trk2rte', 'rte2trk'].every((c) => !document.querySelector('#toolbar [data-cmd="' + c + '"]')));
 
   // selecting waypoints on the map: a click on the dot, just beside it, or on its name label
   A.run('zoomall'); await sleep(900);
@@ -41,8 +42,21 @@ const STEPS = `(async () => {
   mapClick(A.map.latLngToContainerPoint([S.waypoints[1].lat, S.waypoints[1].lon]).add([5, -4])); await sleep(50);
   check('a click just beside a waypoint selects it and opens it in the panel', opened(S.waypoints[1]));
   check('the panel shows no stray "null" for a waypoint without a time', !S.waypoints[1].time && !/null/.test(document.querySelector('#props').textContent));
-  mapClick(L.point(5, 5)); await sleep(50);
+  // each symbol name gets its own marker icon: Reef A and Ledge C are both "Fishing Area", Wreck B is "Wreck"
+  const rowIcon = (w) => (document.querySelector('#list .row[data-key="w:' + w.id + '"] .sym') || {}).innerHTML;
+  const marker = (w) => { let m; A.map.eachLayer((l) => { if (l.options && l.options.shape && l.getLatLng().equals([w.lat, w.lon])) m = l; }); return m; };
+  const [m0, m1, m2] = S.waypoints.map(marker);
+  check('waypoints sharing a symbol share an icon, other symbols get another', !!(m0 && m1 && m2) && rowIcon(S.waypoints[0]) && rowIcon(S.waypoints[0]) === rowIcon(S.waypoints[2]) &&
+    rowIcon(S.waypoints[0]) !== rowIcon(S.waypoints[1]) && m0.options.shape === m2.options.shape && m0.options.fillColor === m2.options.fillColor &&
+    !(m0.options.shape === 'circle' && m0.options.fillColor === '#ff4040') && m1.options.fillColor === '#ffe14a' && !!document.querySelector('#props .symfield .sym svg'));
+  const symInp = document.querySelector('#props .symfield input');
+  symInp.value = 'Fishing Area'; symInp.dispatchEvent(new Event('change')); await sleep(50);
+  check('changing a symbol changes the icon in the list and the panel', rowIcon(S.waypoints[1]) === rowIcon(S.waypoints[0]) &&
+    document.querySelector('#props .symfield .sym').innerHTML === rowIcon(S.waypoints[0]));
+  A.run('undo'); await sleep(50);
+  mapClick(L.point(5, 5)); await sleep(450); // let the redrawn labels' old copies fade out
   check('a click on empty map clears the selection', S.sel.size === 0);
+  check('undo restores the symbol and its icon', S.waypoints[1].sym === 'Wreck' && rowIcon(S.waypoints[1]) !== rowIcon(S.waypoints[0]));
   const lbl = [...document.querySelectorAll('.leaflet-tooltip.lw')].find((el) => el.textContent === S.waypoints[2].name);
   if (lbl) lbl.dispatchEvent(new MouseEvent('click', { bubbles: true })); await sleep(50);
   check('a click on a waypoint label selects the waypoint', !!lbl && opened(S.waypoints[2]) && getComputedStyle(lbl).pointerEvents === 'auto');
@@ -63,10 +77,18 @@ const STEPS = `(async () => {
   };
   const menuItem = (label) => [...document.querySelectorAll('#ctxmenu .ctx-item')].find((b) => b.firstChild.textContent === label);
   let cm = menuAt(S.waypoints[0]);
-  check('right-clicking a waypoint selects it and opens Copy / Edit / Delete', !!cm && S.sel.size === 1 && S.sel.has('w:' + S.waypoints[0].id) &&
-    [...cm.querySelectorAll('.ctx-item')].map((b) => b.firstChild.textContent).join() === 'Copy,Edit,Delete' && cm.textContent.includes(S.waypoints[0].name));
+  check('right-clicking a waypoint selects it and opens Copy / Edit / Zoom To / Move to Folder / Delete', !!cm && S.sel.size === 1 && S.sel.has('w:' + S.waypoints[0].id) &&
+    [...cm.querySelectorAll('.ctx-item')].map((b) => b.firstChild.textContent).join() === 'Copy,Edit,Zoom To,Move to Folder…,Delete' && cm.textContent.includes(S.waypoints[0].name));
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   check('Esc closes the menu and keeps the selection', !document.querySelector('#ctxmenu') && S.sel.size === 1);
+  const tRow = document.querySelector('#list .row[data-key="w:' + S.waypoints[2].id + '"]');
+  A.map.setView([0, 0], 3, { animate: false });
+  tRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 200 })); await sleep(30);
+  const zItem = menuItem('Zoom To');
+  if (zItem) zItem.click(); await sleep(400);
+  check('right-clicking a list row offers Zoom To, which zooms to the item', !!zItem && S.sel.has('w:' + S.waypoints[2].id) &&
+    A.map.getZoom() >= 14 && A.map.getBounds().contains([S.waypoints[2].lat, S.waypoints[2].lon]));
+  A.run('zoomall'); await sleep(900);
   menuAt(S.waypoints[0]); menuItem('Edit').click(); await sleep(50);
   check('Edit moves the focus to the properties panel and flashes it', !document.querySelector('#ctxmenu') &&
     document.activeElement === document.querySelector('#props .field input') && document.querySelector('#props').classList.contains('flash'));
@@ -239,6 +261,101 @@ const STEPS = `(async () => {
   check('panel hides when nothing measurable is selected', mtext() === '');
   A.run('labels-w');
 
+  // ---- waypoint folders, sorting, drag and drop
+  A.run('tool-select'); A.run('labels-w');
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const fw = ['FA3', 'FA1', 'FA2'].map((n, i) => A.addWaypoint(29.5 + i * 0.01, -87.1, n));
+  const fkey = (w) => 'w:' + w.id;
+  const rowOf = (w) => document.querySelector('#list .row[data-key="' + fkey(w) + '"]');
+  const frowOf = (n) => [...document.querySelectorAll('#list .frow')].find((r) => r.dataset.folder === n);
+  document.querySelector('#newFolder').click(); await sleep(50);
+  const fin = document.querySelector('#list .frow input.fname');
+  check('New Folder adds a folder at the top with its name selected for typing', !!fin && document.activeElement === fin &&
+    fin.value === 'New Folder' && fin.selectionStart === 0 && fin.selectionEnd === fin.value.length && S.folders[0].name === 'New Folder' &&
+    document.querySelector('#list .frow') === fin.closest('.frow'));
+  fin.value = 'Reefs'; fin.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep(50);
+  check('typing a name and Enter names the folder', S.folders[0].name === 'Reefs' && !!frowOf('Reefs') && !document.querySelector('#list input.fname'));
+
+  A.select(fkey(fw[0])); A.select(fkey(fw[1]), true); await sleep(30);
+  A.run('move-to-folder'); await sleep(50);
+  const picks = [...document.querySelectorAll('#modal-box .fpick')];
+  check('Move to Folder lists the folders, "No folder" and a new-folder box', picks.map((b) => b.textContent).join() === S.folders.map((f) => f.name).concat(['No folder']).join() &&
+    !!document.querySelector('#modal-box .fnew input'));
+  picks.find((b) => b.textContent === 'Reefs').click(); await sleep(50);
+  check('choosing a folder moves the selected waypoints into it', fw[0].folder === 'Reefs' && fw[1].folder === 'Reefs' && !fw[2].folder &&
+    frowOf('Reefs').querySelector('.info').textContent === '2' && rowOf(fw[0]).classList.contains('in'));
+  A.select(fkey(fw[2])); await sleep(30);
+  A.run('move-to-folder'); await sleep(50);
+  document.querySelector('#modal-box .fnew input').value = 'Wrecks';
+  document.querySelector('#modal-box .fnew input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep(50);
+  check('Move to Folder can create a new folder', fw[2].folder === 'Wrecks' && !!frowOf('Wrecks') && document.querySelector('#modal').classList.contains('hidden'));
+  const fsel = document.querySelector('#props select');
+  check('the properties panel shows the folder', !!fsel && fsel.value === 'Wrecks');
+
+  frowOf('Reefs').querySelector('.caret').click(); await sleep(30);
+  check('a folder collapses to hide its waypoints', !rowOf(fw[0]) && !frowOf('Reefs').classList.contains('open'));
+  A.select(fkey(fw[0])); await sleep(30);
+  check('selecting a waypoint in a closed folder opens the folder', !!rowOf(fw[0]) && rowOf(fw[0]).classList.contains('sel'));
+  frowOf('Reefs').dispatchEvent(new MouseEvent('click', { bubbles: true })); await sleep(30);
+  check('clicking a folder selects its waypoints', S.sel.size === 2 && S.sel.has(fkey(fw[0])) && S.sel.has(fkey(fw[1])));
+
+  const inReefs = () => { // names of the rows under the Reefs folder, in order
+    const out = [];
+    for (let r = frowOf('Reefs').nextElementSibling; r && r.classList.contains('row'); r = r.nextElementSibling) out.push(r.querySelector('.nm').textContent);
+    return out.filter((n) => /^FA/.test(n));
+  };
+  check('manual order follows the document order', inReefs().join() === 'FA3,FA1');
+  const sortSel = document.querySelector('#wptSort');
+  sortSel.value = 'name'; sortSel.dispatchEvent(new Event('change')); await sleep(30);
+  check('sorting by name orders the list', inReefs().join() === 'FA1,FA3');
+  document.querySelector('#wptSortDir').click(); await sleep(30);
+  check('the direction button reverses the order', inReefs().join() === 'FA3,FA1' && A.settings.wptSort.desc === true);
+  document.querySelector('#wptSortDir').click();
+  sortSel.value = 'sym'; sortSel.dispatchEvent(new Event('change')); await sleep(30);
+  check('the sort menu offers symbol, time, elevation and position', [...sortSel.options].map((o) => o.value).join() === 'manual,name,sym,time,ele,lat,lon');
+  sortSel.value = 'manual'; sortSel.dispatchEvent(new Event('change')); await sleep(30);
+
+  // drag and drop with real drag events
+  const drag = (src, dst, where) => {
+    const dt = new DataTransfer();
+    const r = dst.getBoundingClientRect(), y = where === 'top' ? r.top + 2 : where === 'bottom' ? r.bottom - 2 : r.top + r.height / 2;
+    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 20, clientY: y }));
+    const marked = dst.className;
+    dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 20, clientY: y }));
+    return marked;
+  };
+  A.select(fkey(fw[1])); await sleep(30);
+  let mk = drag(rowOf(fw[1]), rowOf(fw[0]), 'top'); await sleep(50);
+  check('dragging a waypoint above another reorders them (with a drop line)', inReefs().join() === 'FA1,FA3' && /drop-before/.test(mk));
+  mk = drag(rowOf(fw[2]), frowOf('Reefs')); await sleep(50);
+  check('dragging a waypoint onto a folder moves it in (the folder lights up)', fw[2].folder === 'Reefs' && /drop-into/.test(mk) &&
+    frowOf('Wrecks').querySelector('.info').textContent === '0');
+  A.select(fkey(fw[0])); A.select(fkey(fw[2]), true); await sleep(30);
+  mk = drag(rowOf(fw[0]), document.querySelector('#list .droptail')); await sleep(50);
+  check('dragging the selection to the bottom takes it out of its folder', !fw[0].folder && !fw[2].folder && fw[1].folder === 'Reefs' && /drop-into/.test(mk));
+  A.run('undo'); await sleep(30);
+  const cur = (w) => S.waypoints.find((x) => x.id === w.id); // undo restores copies
+  check('undo puts them back in the folder', cur(fw[0]).folder === 'Reefs' && cur(fw[2]).folder === 'Reefs');
+
+  frowOf('Reefs').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 200 })); await sleep(30);
+  const fm = document.querySelector('#ctxmenu');
+  check('right-clicking a folder offers Export, Select, Zoom, Rename and Delete', !!fm &&
+    [...fm.querySelectorAll('.ctx-item')].map((b) => b.firstChild.textContent).join() === 'Export Folder…,Select Waypoints,Zoom To,Rename,Delete Folder…');
+  [...fm.querySelectorAll('.ctx-item')][0].click();
+  for (let i = 0; i < 30 && !/Exported/.test(document.querySelector('#st-msg').textContent); i++) await sleep(100);
+  check('Export Folder writes just that folder', /Exported 3 waypoints from "Reefs"/.test(document.querySelector('#st-msg').textContent));
+
+  frowOf('Wrecks').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await sleep(30);
+  const rin = document.querySelector('#list .frow input.fname');
+  rin.value = 'Reefs'; rin.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep(30);
+  check('renaming to a taken name keeps folder names unique', !!frowOf('Reefs 2') && S.folders.filter((f) => f.name === 'Reefs').length === 1);
+
+  const fx = GPX.parse(GPX.serialize({ waypoints: S.waypoints, routes: [], tracks: [], folders: S.folders.map((f) => f.name) }));
+  check('folders, empty ones too, survive saving and reopening', fx.folders.join() === S.folders.map((f) => f.name).join() &&
+    fx.waypoints.filter((w) => w.folder === 'Reefs').length === 3);
+  A.run('labels-w');
+
   const xml = GPX.serialize(S);
   const back = GPX.parse(xml);
   check('document serializes and re-parses with the same counts', back.waypoints.length === S.waypoints.length && back.routes.length === S.routes.length && back.tracks.length === S.tracks.length);
@@ -261,19 +378,26 @@ app.whenReady().then(async () => {
   if (win.webContents.isLoading()) await new Promise((r) => win.webContents.once('did-finish-load', r));
   let failed = false;
   try {
+    fs.rmSync(path.join(outDir, 'Reefs.gpx'), { force: true });
+    require('electron').dialog.showSaveDialog = async (_w, o) => ({ canceled: false, filePath: path.join(outDir, path.basename(o.defaultPath || 'out.gpx')) });
     const log = await win.webContents.executeJavaScript(STEPS);
     log.forEach((l) => console.log('  ' + l));
     failed = log.some((l) => l.startsWith('FAIL'));
     const written = fs.readFileSync(path.join(outDir, 'smoke-out.gpx'), 'utf8');
     console.log('  ' + (written.includes('<rtept') && written.includes('<trkpt') ? 'ok   ' : 'FAIL ') + 'saved file contains route and track points');
+    const fexp = fs.existsSync(path.join(outDir, 'Reefs.gpx')) ? fs.readFileSync(path.join(outDir, 'Reefs.gpx'), 'utf8') : '';
+    const fexpOk = (fexp.match(/<wpt /g) || []).length === 3 && /<name>FA1<\/name>/.test(fexp) && !/<rte>|<trk>/.test(fexp) && /<gpxpro:folder>Reefs<\/gpxpro:folder>/.test(fexp);
+    console.log('  ' + (fexpOk ? 'ok   ' : 'FAIL ') + 'the exported folder file holds its 3 waypoints and nothing else');
+    failed = failed || !fexpOk;
     const { Menu } = require('electron');
     const item = (t) => Menu.getApplicationMenu().getMenuItemById('labels-' + t).checked;
     const menuOk = item('w') === false && item('r') === true && item('t') === true;
     console.log('  ' + (menuOk ? 'ok   ' : 'FAIL ') + 'View menu check marks follow the label settings');
     failed = failed || !menuOk;
     const menuItems = (label) => (Menu.getApplicationMenu().items.find((m) => m.label.replace('&', '') === label) || { submenu: { items: [] } }).submenu.items.map((i) => i.label);
-    const createOk = ['Waypoint', 'Route', 'Track'].every((l) => menuItems('Create New').includes(l)) && !menuItems('Tools').some((l) => /New/.test(l));
-    console.log('  ' + (createOk ? 'ok   ' : 'FAIL ') + 'Create New menu holds Waypoint, Route and Track');
+    const createOk = ['Waypoint', 'Route', 'Track', 'Waypoint Folder'].every((l) => menuItems('New').includes(l)) && !menuItems('Tools').some((l) => /New/.test(l)) &&
+      !Menu.getApplicationMenu().items.some((m) => /Create/.test(m.label)) && menuItems('Tools').includes('Survey Grid…');
+    console.log('  ' + (createOk ? 'ok   ' : 'FAIL ') + 'the New menu holds Waypoint, Route, Track and Waypoint Folder; Survey Grid is in Tools');
     failed = failed || !createOk;
 
     // a real right-click (OS-level input events) on a route line opens the menu for that route
@@ -292,7 +416,7 @@ app.whenReady().then(async () => {
     }
     await sleep(200);
     const rm = await win.webContents.executeJavaScript(`[...window.__app.state.sel].join() + '|' + ((document.querySelector('#ctxmenu') || {}).textContent || '')`);
-    const routeOk = rm.startsWith(at.key + '|Route:') && /Copy.*Edit.*Delete/.test(rm);
+    const routeOk = rm.startsWith(at.key + '|Route:') && /Copy.*Edit.*Zoom To.*Route → Track.*Delete/.test(rm) && !/Move to Folder|Track → Route/.test(rm);
     console.log('  ' + (routeOk ? 'ok   ' : 'FAIL ') + 'a right-click on a route line opens the menu for the route' + (routeOk ? '' : ' (got ' + rm + ', expected ' + at.key + ')'));
     failed = failed || !routeOk;
 
@@ -319,6 +443,26 @@ app.whenReady().then(async () => {
     const hoverOk = h1.label && !h1.hover && !h2.label && h2.hover;
     console.log('  ' + (hoverOk ? 'ok   ' : 'FAIL ') + 'hovering a waypoint shows its name only while its label is hidden' + (hoverOk ? '' : ' (' + JSON.stringify([h1, h2]) + ')'));
     failed = failed || !hoverOk;
+
+    // real mouse drag on the divider between the list and the properties panel
+    const sp = await win.webContents.executeJavaScript(`(() => { const r = document.querySelector('#splitter').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), h: document.querySelector('#list').getBoundingClientRect().height }; })()`);
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: sp.x, y: sp.y });
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: sp.x, y: sp.y, button: 'left', clickCount: 1 });
+    for (let dy = 20; dy <= 160; dy += 20) { win.webContents.sendInputEvent({ type: 'mouseMove', x: sp.x, y: sp.y + dy, button: 'left' }); await sleep(30); }
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: sp.x, y: sp.y + 160, button: 'left', clickCount: 1 });
+    await sleep(150);
+    const sp2 = await win.webContents.executeJavaScript(`({ h: document.querySelector('#list').getBoundingClientRect().height, saved: window.__app.settings.listHeight,
+      props: document.querySelector('#props').getBoundingClientRect().height })`);
+    const splitOk = Math.abs(sp2.h - (sp.h + 160)) <= 2 && Math.abs(sp2.saved - sp2.h) <= 1 && sp2.props >= 70;
+    console.log('  ' + (splitOk ? 'ok   ' : 'FAIL ') + 'dragging the divider makes the list taller and remembers it' + (splitOk ? '' : ' (' + JSON.stringify([sp, sp2]) + ')'));
+    failed = failed || !splitOk;
+    await win.webContents.executeJavaScript(`document.querySelector('#splitter').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+    await sleep(100);
+    const sp3 = await win.webContents.executeJavaScript(`({ h: document.querySelector('#list').getBoundingClientRect().height, saved: window.__app.settings.listHeight })`);
+    const resetOk = Math.abs(sp3.h - sp.h) <= 2 && sp3.saved === null;
+    console.log('  ' + (resetOk ? 'ok   ' : 'FAIL ') + 'double-clicking the divider returns to the default split' + (resetOk ? '' : ' (' + JSON.stringify(sp3) + ')'));
+    failed = failed || !resetOk;
     fs.writeFileSync(path.join(outDir, 'smoke.png'), (await win.webContents.capturePage()).toPNG());
   } catch (e) {
     console.log('  FAIL exception: ' + e.message);

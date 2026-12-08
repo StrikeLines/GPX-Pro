@@ -69,17 +69,20 @@ function buildMenu() {
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
         { type: 'separator' },
         { label: 'Select All in List', accelerator: 'CmdOrCtrl+Shift+A', click: cmd('selectall') },
+        { label: 'Move to Folder…', accelerator: 'CmdOrCtrl+M', click: cmd('move-to-folder') },
         { label: 'Delete Selected', click: cmd('delete') },
       ],
     },
     {
-      label: 'C&reate New',
+      label: '&New',
       submenu: [
         { label: 'Waypoint', accelerator: 'F2', click: cmd('tool-waypoint') },
         { label: 'Route', accelerator: 'F3', click: cmd('tool-route') },
         { label: 'Track', accelerator: 'F4', click: cmd('tool-track') },
         { type: 'separator' },
         { label: 'Waypoint from Coordinates…', click: cmd('wpt-coords') },
+        { type: 'separator' },
+        { label: 'Waypoint Folder', accelerator: 'CmdOrCtrl+Shift+N', click: cmd('new-folder') },
       ],
     },
     {

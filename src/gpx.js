@@ -4,13 +4,18 @@
  * XMLSerializer exist on the global object.
  *
  * Data model
- *   waypoint : { id, lat, lon, ele, time, name, cmt, desc, sym, type, ext }
+ *   waypoint : { id, lat, lon, ele, time, name, cmt, desc, sym, type, ext, folder }
+ *              folder: name of the GPX Pro folder it is in, '' for none
  *   route    : { id, name, cmt, desc, type, number, ext, points:[point] }
  *   track    : { id, name, cmt, desc, type, number, ext, segments:[[point]], polygon? }
  *              polygon: true marks a closed area; segments[0] is its ring, not repeated at the end
  *   point    : { lat, lon, ele, time, name, cmt, desc, sym, type, ext }
  * `ext` holds the raw XML of an <extensions> element so vendor data survives a
  * round trip.
+ *
+ * Folders are a GPX Pro feature that GPX itself does not have. They are kept in GPX extensions in the
+ * GPX Pro namespace, which other programs ignore: each waypoint's folder as <gpxpro:folder> in its
+ * <extensions>, and the list of folders (in order, empty ones too) in <metadata><extensions>.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -29,6 +34,8 @@
   // ---------------------------------------------------------------- parsing
 
   const POINT_TEXT_FIELDS = ['name', 'cmt', 'desc', 'sym', 'type', 'time'];
+  const NS = 'https://www.strikelines.com/xmlschemas/GpxPro/1';
+  const isOurs = (c) => c.namespaceURI === NS;
 
   function kids(el, name) {
     const out = [];
@@ -51,10 +58,22 @@
     return (c.textContent || '').trim();
   }
 
+  /** Raw XML of el's <extensions>, without GPX Pro's own elements (read separately, see ours()). */
   function extXml(el) {
-    const c = kid(el, 'extensions');
+    let c = kid(el, 'extensions');
     if (!c || !c.firstElementChild) return '';
+    if ([...c.children].some(isOurs)) {
+      c = c.cloneNode(true);
+      for (const o of [...c.children]) if (isOurs(o)) o.remove();
+      if (!c.firstElementChild) return '';
+    }
     return new XMLSerializer().serializeToString(c);
+  }
+
+  /** GPX Pro's own extension elements named `name` inside el's <extensions>. */
+  function ours(el, name) {
+    const c = el && kid(el, 'extensions');
+    return c ? [...c.children].filter((o) => isOurs(o) && o.localName === name) : [];
   }
 
   function parsePoint(el) {
@@ -83,7 +102,8 @@
   }
 
   /**
-   * Parse GPX text (1.0 or 1.1). Returns { waypoints, routes, tracks, skipped }.
+   * Parse GPX text (1.0 or 1.1). Returns { waypoints, routes, tracks, folders, skipped }
+   * (folders: folder names in order).
    * Throws an Error with a readable message if the text is not GPX.
    */
   function parse(xmlText) {
@@ -95,12 +115,19 @@
     }
     if (rootEl.localName !== 'gpx') throw new Error('The file is not a GPX file (root element is <' + rootEl.localName + '>).');
 
-    const out = { waypoints: [], routes: [], tracks: [], skipped: 0 };
+    const out = { waypoints: [], routes: [], tracks: [], folders: [], skipped: 0 };
+    const addFolder = (n) => { if (n && !out.folders.includes(n)) out.folders.push(n); };
+    for (const list of ours(kid(rootEl, 'metadata'), 'folders')) {
+      for (const f of [...list.children]) if (isOurs(f) && f.localName === 'folder') addFolder((f.textContent || '').trim());
+    }
 
     for (const el of kids(rootEl, 'wpt')) {
       const p = parsePoint(el);
       if (!p) { out.skipped++; continue; }
       p.id = uid();
+      const f = ours(el, 'folder')[0];
+      p.folder = f ? (f.textContent || '').trim() : '';
+      addFolder(p.folder);
       out.waypoints.push(p);
     }
 
@@ -166,7 +193,13 @@
     inner += tag('desc', p.desc, i2);
     inner += tag('sym', p.sym, i2);
     inner += tag('type', p.type, i2);
-    if (p.ext) inner += i2 + p.ext + '\n';
+    let ext = p.ext || '';
+    if (p.folder) {
+      const f = '<gpxpro:folder>' + esc(p.folder) + '</gpxpro:folder>';
+      ext = !ext || /^<extensions\b[^>]*\/>$/.test(ext) ? '<extensions>' + f + '</extensions>'
+        : ext.replace(/^<extensions\b[^>]*>/, (m) => m + f);
+    }
+    if (ext) inner += i2 + ext + '\n';
     const open = indent + '<' + elName + ' lat="' + num(p.lat, 8) + '" lon="' + num(p.lon, 8) + '"';
     return inner ? open + '>\n' + inner + indent + '</' + elName + '>\n' : open + '/>\n';
   }
@@ -198,13 +231,19 @@
     return n ? { minLat, maxLat, minLon, maxLon } : null;
   }
 
-  /** Serialize { waypoints, routes, tracks } to a GPX 1.1 document string. */
+  /**
+   * Serialize { waypoints, routes, tracks, folders? } to a GPX 1.1 document string. folders: the folder
+   * names to list, in order (empty folders too); when left out, the folders of the waypoints are listed.
+   */
   function serialize(data, opts) {
     opts = opts || {};
     const creator = opts.creator || 'GPX Pro';
+    const folders = (data.folders || []).slice();
+    for (const w of data.waypoints || []) if (w.folder && !folders.includes(w.folder)) folders.push(w.folder);
     let s = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n';
     s += '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="' + esc(creator) + '"' +
       ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"' +
+      (folders.length ? ' xmlns:gpxpro="' + NS + '"' : '') +
       ' xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">\n';
     s += '  <metadata>\n';
     s += tag('name', opts.name, '    ');
@@ -213,6 +252,11 @@
     if (b) {
       s += '    <bounds minlat="' + num(b.minLat, 8) + '" minlon="' + num(b.minLon, 8) +
         '" maxlat="' + num(b.maxLat, 8) + '" maxlon="' + num(b.maxLon, 8) + '"/>\n';
+    }
+    if (folders.length) {
+      s += '    <extensions>\n      <gpxpro:folders>\n';
+      for (const f of folders) s += '        <gpxpro:folder>' + esc(f) + '</gpxpro:folder>\n';
+      s += '      </gpxpro:folders>\n    </extensions>\n';
     }
     s += '  </metadata>\n';
 

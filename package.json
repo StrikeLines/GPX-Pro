@@ -1,7 +1,7 @@
 {
   "name": "gpx-pro",
   "productName": "GPX Pro",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Create, edit, convert and export GPX waypoints, routes and tracks over satellite imagery and NOAA charts.",
   "main": "main.js",
   "author": "StrikeLines",
@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-gpx.js && node test/test-labels.js",
+    "test": "node test/test-gpx.js && node test/test-labels.js && node test/test-symbols.js",
     "package": "node build.js"
   },
   "dependencies": {
