@@ -31,12 +31,19 @@
   };
 
   const settings = Object.assign({
-    basemap: 'sat', overlayOn: false, overlayOpacity: 60, coordFmt: 'ddm',
+    basemap: 'noaa', coordFmt: 'ddm',
     labels: null, // { w, r, t } name labels per feature type
     customLayers: [], view: { lat: 29.6, lon: -86.2, zoom: 7 },
     grid: { units: 'm', spacing: 50, cols: 10, rows: 10, heading: 0, anchor: 'corner', sym: 'Waypoint' },
   }, loadSettings());
   if (!settings.labels) { const on = settings.labelsOn !== false; settings.labels = { w: on, r: on, t: on }; } // labelsOn: versions before 1.3
+  // Until 1.6 the default map was satellite, and every install saved it with the map view. Move those
+  // to the new default, the NOAA chart, once; a map picked from now on is kept.
+  if (!(settings.settingsVersion >= 2)) {
+    if (settings.basemap === 'sat') settings.basemap = 'noaa';
+    settings.settingsVersion = 2;
+  }
+  delete settings.overlayOn; delete settings.overlayOpacity; // the chart overlay was removed in 1.6
   if (!(settings.grid.cols >= 1) || !(settings.grid.rows >= 1)) { settings.grid.cols = 10; settings.grid.rows = 10; settings.grid.sym = 'Waypoint'; } // settings saved by version 1.1
 
   function loadSettings() {
@@ -218,12 +225,15 @@
     return L.tileLayer(def.url, opts);
   }
 
-  const map = L.map('map', { preferCanvas: true, worldCopyJump: true, maxZoom: 21, zoomSnap: 0.5 })
+  // One canvas for every vector layer. With a second one (Leaflet makes its own for layers that name no
+  // renderer, such as the drawing tools' lines) the top canvas covers the map and swallows the clicks meant
+  // for waypoints, routes and tracks, so after any drawing or measuring, clicking items did nothing.
+  const canvas = L.canvas({ tolerance: 7, padding: 0.4 });
+  const map = L.map('map', { renderer: canvas, preferCanvas: true, worldCopyJump: true, maxZoom: 21, zoomSnap: 0.5 })
     .setView([settings.view.lat, settings.view.lon], settings.view.zoom);
   L.control.scale({ position: 'bottomright' }).addTo(map);
   map.attributionControl.setPrefix(false);
 
-  const canvas = L.canvas({ tolerance: 7, padding: 0.4 });
   const objLayer = L.layerGroup().addTo(map);
   const labelLayer = L.layerGroup().addTo(map);
   const drawLayer = L.layerGroup().addTo(map);
@@ -231,7 +241,6 @@
   const layerOf = new Map();
 
   let baseLayer = null;
-  let overlayLayer = null;
   let tileErrors = [];
   const onTileError = () => {
     // A few failures are normal (requests cancelled while panning); only report a burst.
@@ -242,15 +251,10 @@
   };
 
   function applyBasemap() {
-    const def = allLayers().find((l) => l.id === settings.basemap) || BUILTIN_LAYERS[0];
+    const def = allLayers().find((l) => l.id === settings.basemap) || BUILTIN_LAYERS.find((l) => l.id === 'noaa');
     settings.basemap = def.id;
     if (baseLayer) map.removeLayer(baseLayer);
     baseLayer = makeLayer(def, { zIndex: 1 }).on('tileerror', onTileError).addTo(map);
-    if (overlayLayer) { map.removeLayer(overlayLayer); overlayLayer = null; }
-    if (settings.overlayOn && def.id !== 'noaa') {
-      overlayLayer = makeLayer(BUILTIN_LAYERS[1], { zIndex: 2, opacity: settings.overlayOpacity / 100 })
-        .on('tileerror', onTileError).addTo(map);
-    }
     saveSettings();
   }
 
@@ -268,7 +272,15 @@
       if (state.tool !== 'select') return; // while drawing, clicks fall through to the map
       L.DomEvent.stopPropagation(e);
       const oe = e.originalEvent;
-      select(key, oe.ctrlKey || oe.shiftKey);
+      // a waypoint lying on (or next to) a route or track wins over the line underneath it
+      const w = key[0] !== 'w' && e.containerPoint ? snapWaypoint(e.containerPoint) : null;
+      select(w ? keyOf('w', w) : key, oe.ctrlKey || oe.shiftKey);
+    });
+    layer.on('contextmenu', (e) => {
+      if (state.tool !== 'select') return;
+      L.DomEvent.stop(e);
+      const w = key[0] !== 'w' && e.containerPoint ? snapWaypoint(e.containerPoint) : null;
+      openCtxMenu(w ? keyOf('w', w) : key, e.originalEvent.clientX, e.originalEvent.clientY);
     });
     layer.bindTooltip(escHtml(name || '(unnamed)'), { sticky: true, className: 'wl' });
     objLayer.addLayer(layer);
@@ -301,27 +313,108 @@
     buildHandles();
   }
 
+  // Label box sizes are estimated from the text width (canvas measureText, cached) rather than read back
+  // from the DOM, so that thousands of candidate labels can be weighed without any layout work.
+  const LABEL_FONT = '11px "Segoe UI", system-ui, sans-serif';
+  const labelSize = (() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    const cache = new Map();
+    let height = 0;
+    return (text, bold) => {
+      if (!height) { // one real tooltip tells the line height and padding of the .wl style
+        const probe = h('div', { class: 'leaflet-tooltip wl', style: 'position:absolute;visibility:hidden' }, 'Xg');
+        map.getContainer().append(probe);
+        height = probe.offsetHeight || 15;
+        probe.remove();
+      }
+      const k = (bold ? 'b' : 'n') + text;
+      if (!cache.has(k)) {
+        if (cache.size > 50000) cache.clear();
+        ctx.font = (bold ? '600 ' : '') + LABEL_FONT;
+        cache.set(k, Math.ceil(ctx.measureText(text).width) + 8); // + .wl horizontal padding
+      }
+      return { w: cache.get(k), h: height };
+    };
+  })();
+  let labelPos = new Map(); // key -> position of each label shown last time, so labels stay put
+  const MAX_LABEL_CANDIDATES = 20000;
+
+  // Decluttered labels: a label is shown only where it fits without overlapping another label, a waypoint
+  // or the map edge, so zoomed out only some appear and more appear as the map is zoomed in. Selected
+  // features are labelled first, then routes, tracks and waypoints. See labels.js.
   function renderLabels() {
     labelLayer.clearLayers();
-    const b = map.getBounds();
-    const put = (p, name, cls) => L.tooltip({ permanent: true, direction: 'right', offset: [7, 0], className: 'wl ' + cls })
-      .setLatLng([p.lat, p.lon]).setContent(escHtml(name)).addTo(labelLayer);
-    if (settings.labels.w) {
-      const vis = state.waypoints.filter((w) => w.name && b.contains([w.lat, w.lon]));
-      if (vis.length <= 400) vis.forEach((w) => put(w, w.name, 'lw')); // more than that is too dense to read; zoom in
+    const size = map.getSize();
+    const b = map.getBounds().pad(0.05);
+    const px = (p) => map.latLngToContainerPoint([p.lat, p.lon]);
+    const inView = state.waypoints.filter((w) => b.contains([w.lat, w.lon]));
+    const obstacles = inView.map((w) => {
+      const p = px(w);
+      return { x: p.x, y: p.y, r: state.sel.has(keyOf('w', w)) ? 8.5 : 6.5 }; // dot radius + outline
+    });
+    // Labels take clicks, so keep them off the drag handles of the selected route / track.
+    const f = single();
+    if (f && f.type !== 'w' && state.tool === 'select') {
+      for (const pts of linesOf(f)) {
+        pts.forEach((p, i) => {
+          if (!b.contains([p.lat, p.lon])) return;
+          const q = px(p);
+          obstacles.push({ x: q.x, y: q.y, r: 7 });
+          const n = pts[i + 1];
+          if (n) { const m = px({ lat: (p.lat + n.lat) / 2, lon: (p.lon + n.lon) / 2 }); obstacles.push({ x: m.x, y: m.y, r: 6 }); }
+        });
+        if (obstacles.length > MAX_LABEL_CANDIDATES) break;
+      }
     }
+    const cands = [];
+    const add = (key, p, name, cls, bold, gap) => {
+      const s = labelSize(name, bold), q = px(p);
+      cands.push({ key, x: q.x, y: q.y, w: s.w, h: s.h, gap, name, cls, first: state.sel.has(key), at: p });
+    };
     // A route or track is labelled at its start, or failing that its middle or end, whichever is in view.
-    const lineLabels = (items, pointsOf, cls) => {
-      let n = 0;
+    const lineLabels = (type, items, pointsOf, cls) => {
       for (const o of items) {
         if (!o.name) continue;
         const pts = pointsOf(o);
         const at = [pts[0], pts[pts.length >> 1], pts[pts.length - 1]].find((p) => p && b.contains([p.lat, p.lon]));
-        if (at && n++ < 200) put(at, o.name, cls);
+        if (at) add(keyOf(type, o), at, o.name, cls, true, 6);
       }
     };
-    if (settings.labels.r) lineLabels(state.routes, (r) => r.points, 'lr');
-    if (settings.labels.t) lineLabels(state.tracks, (t) => [].concat(...t.segments), 'lt');
+    if (settings.labels.r) lineLabels('r', state.routes, (r) => r.points, 'lr');
+    if (settings.labels.t) lineLabels('t', state.tracks, (t) => [].concat(...t.segments), 'lt');
+    if (settings.labels.w) {
+      for (const w of inView) {
+        if (!w.name) continue;
+        const k = keyOf('w', w);
+        add(k, w, w.name, 'lw', false, state.sel.has(k) ? 9 : 7);
+        if (cands.length >= MAX_LABEL_CANDIDATES) break; // far too dense to read anyway; zoom in
+      }
+    }
+    // Selected features go first; place() then keeps labels already on screen ahead of new ones.
+    const ordered = cands.filter((c) => c.first).concat(cands.filter((c) => !c.first));
+    const placed = Labels.place(ordered.map((c) => ({ key: c.key, x: c.x, y: c.y, w: c.w, h: c.h, gap: c.gap })),
+      { width: size.x, height: size.y, obstacles, previous: labelPos, first: ordered.filter((c) => c.first).length });
+    const byKey = new Map(cands.map((c) => [c.key, c]));
+    labelPos = new Map();
+    for (const pl of placed) {
+      const c = byKey.get(pl.key);
+      labelPos.set(pl.key, pl.pos);
+      // direction 'center' puts the tooltip's middle at anchor + offset; aim it at the chosen box's middle
+      const tip = L.tooltip({ permanent: true, direction: 'center', offset: [pl.x + c.w / 2 - c.x, pl.y + c.h / 2 - c.y], className: 'wl pick ' + c.cls })
+        .setLatLng([c.at.lat, c.at.lon]).setContent(escHtml(c.name)).addTo(labelLayer);
+      // Clicking a label selects its feature, as clicking the feature does (labels only take clicks in
+      // Select mode, see styles.css; while drawing, clicks go through them to the map).
+      L.DomEvent.on(tip.getElement(), 'click', (e) => {
+        L.DomEvent.stop(e);
+        if (state.tool !== 'select' || map.dragging.moved()) return;
+        select(c.key, e.ctrlKey || e.shiftKey);
+      });
+      L.DomEvent.on(tip.getElement(), 'dblclick', L.DomEvent.stop);
+      L.DomEvent.on(tip.getElement(), 'contextmenu', (e) => {
+        L.DomEvent.stop(e);
+        if (state.tool === 'select') openCtxMenu(c.key, e.clientX, e.clientY);
+      });
+    }
   }
 
   function setLabels(change) {
@@ -462,6 +555,107 @@
     refresh();
   }
 
+  // ------------------------------------------------------------------ right-click menu on map items
+
+  const TYPE_NAME = { w: 'Waypoint', r: 'Route', t: 'Track' };
+  let ctxMenu = null;
+
+  function closeCtxMenu() {
+    if (!ctxMenu) return;
+    ctxMenu.remove();
+    ctxMenu = null;
+  }
+
+  /** Copy / Edit / Delete for the item under the cursor (x, y: page coordinates). */
+  function openCtxMenu(key, x, y) {
+    closeCtxMenu();
+    if (state.tool !== 'select' || !find(key)) return;
+    if (!state.sel.has(key)) select(key); // an item outside the selection is selected on its own first
+    const n = state.sel.size, f = single();
+    const title = f ? TYPE_NAME[f.type] + ': ' + (f.obj.name || '(unnamed)') : plural(n, 'item') + ' selected';
+    const item = (label, hint, fn, cls) => h('button', {
+      class: 'ctx-item' + (cls ? ' ' + cls : ''), role: 'menuitem',
+      onclick: () => { closeCtxMenu(); fn(); },
+    }, h('span', {}, label), h('span', { class: 'ctx-hint' }, hint));
+    ctxMenu = h('div', { id: 'ctxmenu', role: 'menu', oncontextmenu: (e) => e.preventDefault() },
+      h('div', { class: 'ctx-title' }, title),
+      item('Copy', 'Ctrl+C', cmdCopy),
+      item('Edit', 'Enter', focusProps),
+      item('Delete', 'Del', cmdDelete, 'danger'));
+    document.body.append(ctxMenu);
+    const r = ctxMenu.getBoundingClientRect(); // keep it on screen
+    ctxMenu.style.left = Math.max(0, Math.min(x, innerWidth - r.width - 4)) + 'px';
+    ctxMenu.style.top = Math.max(0, Math.min(y, innerHeight - r.height - 4)) + 'px';
+    ctxMenu.querySelector('button').focus();
+  }
+
+  // Close it on a click elsewhere, Esc, or when the map moves; arrow keys walk the items.
+  document.addEventListener('mousedown', (e) => { if (ctxMenu && !ctxMenu.contains(e.target)) closeCtxMenu(); }, true);
+  document.addEventListener('keydown', (e) => {
+    if (!ctxMenu) return;
+    if (e.key === 'Escape') { closeCtxMenu(); e.preventDefault(); e.stopPropagation(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const items = [...ctxMenu.querySelectorAll('button')];
+      const i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+      e.preventDefault(); e.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('blur', closeCtxMenu);
+  window.addEventListener('resize', closeCtxMenu);
+
+  /** Edit: bring the properties panel into focus and flash its outline, so it is clear where to edit. */
+  function focusProps() {
+    const box = $('#props');
+    box.scrollTop = 0;
+    box.classList.remove('flash');
+    void box.offsetWidth; // restart the animation
+    box.classList.add('flash');
+    const inp = box.querySelector('.field input:not([readonly]), .field textarea:not([readonly]), .field select');
+    if (inp) {
+      inp.focus();
+      if (inp.setSelectionRange && inp.type !== 'number') inp.setSelectionRange(inp.value.length, inp.value.length);
+    }
+  }
+
+  // Copy and paste of items as GPX text: the copy is GPX 1.1, so it can also be pasted into a text editor or
+  // another GPX program, and GPX copied from elsewhere pastes in as new items. In text fields the normal
+  // text copy / paste applies.
+  const inTextField = () => /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+  let copyRequested = false;
+  function cmdCopy() {
+    if (!state.sel.size) return status('Nothing selected');
+    copyRequested = true;
+    try { document.execCommand('copy'); } finally { copyRequested = false; } // goes through the copy handler below
+  }
+  document.addEventListener('copy', (e) => {
+    if (!copyRequested && (inTextField() || String(window.getSelection()))) return;
+    const items = selected();
+    if (!items.length || modalOpen) return;
+    const of = (t) => items.filter((f) => f.type === t).map((f) => f.obj);
+    e.clipboardData.setData('text/plain', GPX.serialize({ waypoints: of('w'), routes: of('r'), tracks: of('t') }));
+    e.preventDefault();
+    status('Copied ' + (items.length === 1 ? '"' + (items[0].obj.name || '(unnamed)') + '"' : plural(items.length, 'item')) +
+      ' to the clipboard as GPX. Ctrl+V pastes a copy.');
+  });
+  document.addEventListener('paste', (e) => {
+    if (inTextField() || modalOpen) return;
+    const text = e.clipboardData.getData('text/plain');
+    if (!/<gpx[\s>]/.test(text)) return status('The clipboard does not hold GPX waypoints, routes or tracks');
+    e.preventDefault();
+    let d;
+    try { d = GPX.parse(text); } catch (err) { return status('Could not paste: ' + err.message); }
+    const n = d.waypoints.length + d.routes.length + d.tracks.length;
+    if (!n) return status('Nothing to paste');
+    checkpoint();
+    state.waypoints.push(...d.waypoints); state.routes.push(...d.routes); state.tracks.push(...d.tracks);
+    state.sel = new Set([].concat(d.waypoints.map((o) => keyOf('w', o)), d.routes.map((o) => keyOf('r', o)), d.tracks.map((o) => keyOf('t', o))));
+    state.tab = d.waypoints.length ? 'w' : d.routes.length ? 'r' : 't';
+    state.vertex = null;
+    refresh();
+    status('Pasted ' + plural(n, 'item') + ' (Ctrl+Z to undo)');
+  });
+
   function boundsOf(items) {
     const b = L.latLngBounds([]);
     for (const f of items) {
@@ -592,8 +786,10 @@
   const btn = (label, cmd, cls) => h('button', { class: cls || '', onclick: () => run(cmd) }, label);
 
   function renderProps() {
-    const box = $('#props');
-    box.textContent = '';
+    const panel = $('#props');
+    panel.textContent = '';
+    // like panel.append, but skips null / false (DOM append would show them as the text "null")
+    const box = { append: (...kids) => panel.append(...kids.flat().filter((c) => c !== null && c !== undefined && c !== false)) };
     const f = single();
     if (!f) {
       if (state.sel.size > 1) {
@@ -896,9 +1092,23 @@
     return w;
   }
 
+  // right-click just beside a waypoint dot opens its menu too
+  map.on('contextmenu', (e) => {
+    if (state.tool !== 'select' || !e.containerPoint) return;
+    const w = snapWaypoint(e.containerPoint);
+    if (w) openCtxMenu(keyOf('w', w), e.originalEvent.clientX, e.originalEvent.clientY);
+  });
+  map.on('movestart zoomstart', closeCtxMenu);
+
   map.on('click', (e) => {
     const ll = e.latlng.wrap();
-    if (state.tool === 'select') { if (!e.originalEvent.ctrlKey) clearSelection(); return; }
+    if (state.tool === 'select') {
+      // a click that just misses a waypoint dot still picks it, so small dots are easy to hit
+      const w = e.containerPoint && snapWaypoint(e.containerPoint);
+      if (w) select(keyOf('w', w), e.originalEvent.ctrlKey || e.originalEvent.shiftKey);
+      else if (!e.originalEvent.ctrlKey) clearSelection();
+      return;
+    }
     if (state.tool === 'waypoint') { const w = addWaypoint(ll.lat, ll.lng); status('Added ' + w.name); return; }
     if (state.tool === 'grid') { if (!grid && !gridBusy) gridStart(ll); return; }
     if (draw) {
@@ -1084,7 +1294,7 @@
     setTool('select'); // also removes the preview
     selectNew('w', made);
     status('Created ' + plural(made.length, 'grid point') + ' (' + made[0].name + ' to ' + made[made.length - 1].name +
-      '). Use + Route to trace them - clicks snap to the points.');
+      '). Use Create New > Route (F3) to trace them - clicks snap to the points.');
   }
 
   /** Nearest waypoint within a few pixels of a click, for tracing routes and tracks over points. */
@@ -1425,11 +1635,11 @@
   function cmdHelp() {
     return alertBox('Quick help', [
       'FILES  Open replaces the document; Import merges more GPX files into it. You can also drag GPX files onto the window. Export writes everything or just the selection, and lets you choose waypoints, routes and/or tracks.',
-      'CREATE  + Waypoint: click the map. + Route / + Track: click each point, double-click or Enter to finish.',
+      'CREATE  Create New menu: Waypoint (F2): click the map. Route (F3) / Track (F4): click each point, double-click or Enter to finish. Waypoint from Coordinates types one in. Esc or F1 returns to Select.',
       'MEASURE  Measure Line and Measure Area: click the points, double-click or Enter to finish. The panel at the bottom of the map shows length, or area and perimeter, live while you draw and while you drag handles afterwards. Lines are saved as tracks and polygons as closed tracks, so they are listed under Tracks and go into GPX files like everything else.',
-      'SURVEY GRID  + Survey Grid: click the base point, enter the point spacing and the width and height in points, then rotate the preview with the buttons, the [ and ] keys (Shift for 0.1°) or by dragging the blue dot. Drag the yellow dot to move it. Create points adds them as waypoints. Then use + Route and click the points in order; clicks snap to them.',
-      'EDIT  Click an item to select it, then edit its fields in the left panel. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
-      'LABELS  View menu: turn waypoint, route and track name labels on or off separately (Ctrl+1, Ctrl+2, Ctrl+3). Ctrl+L or the Labels box in the toolbar switches them all.',
+      'SURVEY GRID  + Survey Grid: click the base point, enter the point spacing and the width and height in points, then rotate the preview with the buttons, the [ and ] keys (Shift for 0.1°) or by dragging the blue dot. Drag the yellow dot to move it. Create points adds them as waypoints. Then use Create New > Route (F3) and click the points in order; clicks snap to them.',
+      'EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. Right-click an item on the map for Copy, Edit and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
+      'LABELS  View menu: turn waypoint, route and track name labels on or off separately (Ctrl+1, Ctrl+2, Ctrl+3). Ctrl+L or the Labels box in the toolbar switches them all. Labels are placed around their points so that they never overlap; where points are crowded only some are labelled, and more appear as you zoom in. Selected items are always labelled first.',
       'SELECT  Ctrl-click adds to the selection; Shift-click in the list selects a range. Del deletes. Ctrl+Z / Ctrl+Y undo and redo.',
       'CONVERT  Track → Route writes a navigable route: every route point gets a unique name and a symbol, and long tracks can be thinned to a maximum point count. Route → Track does the reverse.',
     ].join('\n\n'));
@@ -1476,12 +1686,6 @@
   $('#filter').addEventListener('input', (e) => { state.filter = e.target.value; renderList(); });
 
   $('#basemap').addEventListener('change', (e) => { settings.basemap = e.target.value; applyBasemap(); });
-  $('#overlayOn').addEventListener('change', (e) => { settings.overlayOn = e.target.checked; applyBasemap(); });
-  $('#overlayOpacity').addEventListener('input', (e) => {
-    settings.overlayOpacity = +e.target.value;
-    if (overlayLayer) overlayLayer.setOpacity(settings.overlayOpacity / 100);
-    saveSettings();
-  });
   $('#labelsOn').addEventListener('change', (e) => setLabels({ w: e.target.checked, r: e.target.checked, t: e.target.checked }));
   $('#coordFmt').addEventListener('change', (e) => { settings.coordFmt = e.target.value; saveSettings(); renderProps(); });
 
@@ -1497,6 +1701,7 @@
     if (e.key === 'Delete') { e.preventDefault(); run('delete'); }
     else if (e.key === 'Enter' && draw) { e.preventDefault(); finishDraw(); }
     else if (e.key === 'Enter' && grid) { e.preventDefault(); gridCommit(); }
+    else if (e.key === 'Enter' && state.tool === 'select' && state.sel.size && e.target.tagName !== 'BUTTON') { e.preventDefault(); focusProps(); }
     else if (grid && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
       e.preventDefault();
       gridRotate((e.code === 'BracketLeft' ? -1 : 1) * (e.shiftKey ? 0.1 : 1));
@@ -1533,8 +1738,6 @@
   // ------------------------------------------------------------------ start
 
   $('#symbols').append(...SYMBOLS.map((s) => h('option', { value: s })));
-  $('#overlayOn').checked = settings.overlayOn;
-  $('#overlayOpacity').value = settings.overlayOpacity;
   $('#coordFmt').value = settings.coordFmt;
   fillBasemapSelect();
   applyBasemap();

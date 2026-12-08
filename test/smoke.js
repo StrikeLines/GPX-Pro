@@ -5,6 +5,19 @@ const fs = require('fs');
 const path = require('path');
 
 const outDir = path.resolve(process.argv[process.argv.length - 1]);
+
+// Run in a throwaway profile, so the test neither reads nor overwrites the settings of an installed GPX Pro.
+const os = require('os');
+// appData too, so main.js finds no old GPX Workbench settings to migrate.
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'gpx-pro-smoke-'));
+app.setPath('appData', profile);
+app.setPath('userData', path.join(profile, 'GPX Pro'));
+// Chromium pauses animation frames in windows it thinks are hidden or covered (e.g. a test started from a
+// background terminal). Leaflet animations, label fades and the measure panel all wait on animation frames.
+for (const s of ['disable-backgrounding-occluded-windows', 'disable-renderer-backgrounding', 'disable-background-timer-throttling']) {
+  app.commandLine.appendSwitch(s);
+}
+
 require(path.join(__dirname, '..', 'main.js'));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -17,6 +30,60 @@ const STEPS = `(async () => {
   for (let i = 0; i < 50 && !S.waypoints.length; i++) await sleep(100);
 
   check('command-line file opened as the document', S.waypoints.length === 3 && S.routes.length === 1 && S.tracks.length === 1 && /sample\\.gpx$/.test(S.file) && !S.dirty);
+  check('the NOAA nautical chart is the default map', document.querySelector('#basemap').value === 'noaa');
+  check('new waypoint / route / track are not toolbar buttons any more', ['waypoint', 'route', 'track'].every((t) => !document.querySelector('#toolbar [data-tool="' + t + '"]')));
+
+  // selecting waypoints on the map: a click on the dot, just beside it, or on its name label
+  A.run('zoomall'); await sleep(900);
+  const mapClick = (cp) => A.map.fire('click', { latlng: A.map.containerPointToLatLng(cp), containerPoint: cp, originalEvent: {} });
+  const opened = (w) => S.sel.size === 1 && S.sel.has('w:' + w.id) && /Waypoint/.test(document.querySelector('#props h3').textContent) &&
+    document.querySelector('#props .field input').value === w.name && document.querySelector('#list .row.sel .nm').textContent === w.name;
+  mapClick(A.map.latLngToContainerPoint([S.waypoints[1].lat, S.waypoints[1].lon]).add([5, -4])); await sleep(50);
+  check('a click just beside a waypoint selects it and opens it in the panel', opened(S.waypoints[1]));
+  check('the panel shows no stray "null" for a waypoint without a time', !S.waypoints[1].time && !/null/.test(document.querySelector('#props').textContent));
+  mapClick(L.point(5, 5)); await sleep(50);
+  check('a click on empty map clears the selection', S.sel.size === 0);
+  const lbl = [...document.querySelectorAll('.leaflet-tooltip.lw')].find((el) => el.textContent === S.waypoints[2].name);
+  if (lbl) lbl.dispatchEvent(new MouseEvent('click', { bubbles: true })); await sleep(50);
+  check('a click on a waypoint label selects the waypoint', !!lbl && opened(S.waypoints[2]) && getComputedStyle(lbl).pointerEvents === 'auto');
+  A.setTool('route'); await sleep(50);
+  check('labels let clicks through to the map while drawing', getComputedStyle(document.querySelector('.leaflet-tooltip.wl')).pointerEvents === 'none');
+  A.setTool('select');
+  check('positions show degrees and minutes to three decimals', /^[NS] \\d\\d° \\d\\d\\.\\d{3}'$/.test(document.querySelectorAll('#props .field input')[1].value));
+  check('the chart overlay controls are gone', !document.querySelector('#overlayOn') && !document.querySelector('#overlayOpacity'));
+  check('text fields and dropdowns have a light background', ['#props .field input', '#coordFmt', '#basemap', '#filter']
+    .every((s) => /^rgb\\((24[0-9]|25[0-5]), (24[0-9]|25[0-5]), (24[0-9]|25[0-5])\\)$/.test(getComputedStyle(document.querySelector(s)).backgroundColor)));
+
+  // right-click menu: Copy, Edit, Delete
+  const menuAt = (w) => {
+    const cp = A.map.latLngToContainerPoint([w.lat, w.lon]).add([3, 2]), r = A.map.getContainer().getBoundingClientRect();
+    const x = r.left + cp.x, y = r.top + cp.y; // a real right-click event on whatever is under that point
+    document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('contextmenu', { clientX: x, clientY: y, button: 2, bubbles: true, cancelable: true }));
+    return document.querySelector('#ctxmenu');
+  };
+  const menuItem = (label) => [...document.querySelectorAll('#ctxmenu .ctx-item')].find((b) => b.firstChild.textContent === label);
+  let cm = menuAt(S.waypoints[0]);
+  check('right-clicking a waypoint selects it and opens Copy / Edit / Delete', !!cm && S.sel.size === 1 && S.sel.has('w:' + S.waypoints[0].id) &&
+    [...cm.querySelectorAll('.ctx-item')].map((b) => b.firstChild.textContent).join() === 'Copy,Edit,Delete' && cm.textContent.includes(S.waypoints[0].name));
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  check('Esc closes the menu and keeps the selection', !document.querySelector('#ctxmenu') && S.sel.size === 1);
+  menuAt(S.waypoints[0]); menuItem('Edit').click(); await sleep(50);
+  check('Edit moves the focus to the properties panel and flashes it', !document.querySelector('#ctxmenu') &&
+    document.activeElement === document.querySelector('#props .field input') && document.querySelector('#props').classList.contains('flash'));
+  document.activeElement.blur();
+  const dt = new DataTransfer();
+  document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }));
+  const copied = dt.getData('text/plain');
+  check('Copy puts the item on the clipboard as GPX', /<gpx /.test(copied) && (copied.match(/<wpt /g) || []).length === 1 && copied.includes(S.waypoints[0].name));
+  const nW0 = S.waypoints.length, pdt = new DataTransfer(); pdt.setData('text/plain', copied);
+  document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pdt, bubbles: true, cancelable: true })); await sleep(50);
+  const pasted = S.waypoints[S.waypoints.length - 1];
+  check('Paste adds a selected copy', S.waypoints.length === nW0 + 1 && pasted.name === S.waypoints[0].name && pasted.id !== S.waypoints[0].id && S.sel.has('w:' + pasted.id));
+  A.run('undo'); await sleep(50);
+  menuAt(S.waypoints[0]); menuItem('Delete').click(); await sleep(50);
+  check('Delete removes the item', S.waypoints.length === nW0 - 1 && !document.querySelector('#ctxmenu'));
+  A.run('undo'); await sleep(50);
+  check('undo brings it back', S.waypoints.length === nW0);
 
   A.select('t:' + S.tracks[0].id);
   A.run('trk2rte'); await okDialog();
@@ -112,6 +179,25 @@ const STEPS = `(async () => {
   check('undo removes the route and the grid points', S.routes.length === nR && S.waypoints.length === nW);
   A.run('redo'); A.run('redo'); await sleep(50);
 
+  // label decluttering on the 24 grid points: few labels zoomed out, more zoomed in, never overlapping
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); A.run('labels-w'); await sleep(50);
+  const gridLabels = () => [...document.querySelectorAll('.leaflet-tooltip.lw')].filter((el) => /^GRID1-/.test(el.textContent));
+  const rectsClean = () => {
+    const rs = [...document.querySelectorAll('.leaflet-tooltip.wl')].map((el) => el.getBoundingClientRect());
+    return rs.every((a, i) => rs.slice(i + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+  };
+  const gc = L.latLngBounds(gw.map((p) => [p.lat, p.lon])).getCenter();
+  const counts = [];
+  let clean = true;
+  for (const z of [13, 15, 16, 17, 18]) { // the whole grid stays on screen up to zoom 18
+    A.map.setView(gc, z, { animate: false }); await sleep(450); // let removed labels fade out
+    counts.push(gridLabels().length); clean = clean && rectsClean();
+  }
+  check('waypoint labels thin out zoomed out and fill in zoomed in (' + counts.join(' ') + ')',
+    counts[0] <= 6 && counts.every((n, i) => i === 0 || n >= counts[i - 1]) && counts[counts.length - 1] === 24);
+  check('label boxes on screen never overlap', clean);
+  A.run('labels-w'); await sleep(50);
+
   // measure tools: polygon with live area, line with live length
   const mtext = () => document.querySelector('#measure').classList.contains('hidden') ? '' : document.querySelector('#measure').textContent;
   const sq = (() => { const a = { lat: 29.9, lon: -87.0 }, b = GPX.destination(a, 20, 1000), d = GPX.destination(a, 110, 1000); return [a, b, GPX.destination(b, GPX.bearing(a, d), 1000), d]; })();
@@ -147,6 +233,7 @@ const STEPS = `(async () => {
   check('line tool: live length while drawing', /Length/.test(mtext()) && /1,000\\.0 m/.test(mtext()) && /0\\.540 nm/.test(mtext()) && /020/.test(mtext()));
   A.drawAdd(sq[2].lat, sq[2].lon); A.finishDraw(); await sleep(80);
   const ln = S.tracks[S.tracks.length - 1];
+  check('drawing tools share the one map canvas, so they never cover the items and block clicks', document.querySelectorAll('.leaflet-overlay-pane canvas').length === 1);
   check('line is saved as a track and stays measured when selected', ln.name === 'Line 1' && !ln.polygon && ln.segments[0].length === 3 && /2,000\\.0 m/.test(mtext()));
   A.run('tool-select'); A.select('w:' + S.waypoints[0].id); await sleep(80);
   check('panel hides when nothing measurable is selected', mtext() === '');
@@ -184,6 +271,30 @@ app.whenReady().then(async () => {
     const menuOk = item('w') === false && item('r') === true && item('t') === true;
     console.log('  ' + (menuOk ? 'ok   ' : 'FAIL ') + 'View menu check marks follow the label settings');
     failed = failed || !menuOk;
+    const menuItems = (label) => (Menu.getApplicationMenu().items.find((m) => m.label.replace('&', '') === label) || { submenu: { items: [] } }).submenu.items.map((i) => i.label);
+    const createOk = ['Waypoint', 'Route', 'Track'].every((l) => menuItems('Create New').includes(l)) && !menuItems('Tools').some((l) => /New/.test(l));
+    console.log('  ' + (createOk ? 'ok   ' : 'FAIL ') + 'Create New menu holds Waypoint, Route and Track');
+    failed = failed || !createOk;
+
+    // a real right-click (OS-level input events) on a route line opens the menu for that route
+    const at = await win.webContents.executeJavaScript(`(async () => {
+      const A = window.__app, S = A.state, r = S.routes[0];
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      A.select('r:' + r.id); A.run('zoomsel'); await new Promise((ok) => setTimeout(ok, 900));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); // unselected: no handles on the line
+      const a = r.points[0], b = r.points[1], c = A.map.latLngToContainerPoint([(a.lat + b.lat) / 2, (a.lon + b.lon) / 2]);
+      const box = A.map.getContainer().getBoundingClientRect();
+      return { x: Math.round(box.left + c.x), y: Math.round(box.top + c.y), key: 'r:' + r.id };
+    })()`);
+    for (const [type, button] of [['mouseMove'], ['mouseDown', 'right'], ['mouseUp', 'right'], ['contextMenu', 'right']]) {
+      win.webContents.sendInputEvent({ type, x: at.x, y: at.y, button, clickCount: 1 });
+      await sleep(80);
+    }
+    await sleep(200);
+    const rm = await win.webContents.executeJavaScript(`[...window.__app.state.sel].join() + '|' + ((document.querySelector('#ctxmenu') || {}).textContent || '')`);
+    const routeOk = rm.startsWith(at.key + '|Route:') && /Copy.*Edit.*Delete/.test(rm);
+    console.log('  ' + (routeOk ? 'ok   ' : 'FAIL ') + 'a right-click on a route line opens the menu for the route' + (routeOk ? '' : ' (got ' + rm + ', expected ' + at.key + ')'));
+    failed = failed || !routeOk;
     fs.writeFileSync(path.join(outDir, 'smoke.png'), (await win.webContents.capturePage()).toPNG());
   } catch (e) {
     console.log('  FAIL exception: ' + e.message);

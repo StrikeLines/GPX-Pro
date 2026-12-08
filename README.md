@@ -12,22 +12,27 @@ GPX files can be passed on the command line (or dragged onto the exe or the wind
     "GPX Pro.exe" C:\data\spots.gpx C:\data\routes.gpx
 
 ## What it does
-- Create, edit and delete waypoints, routes and tracks on the map or in the side panel.
+- Create waypoints, routes and tracks from the Create New menu (F2 / F3 / F4). Click an item on the map, its
+  label or its row in the list to select it and edit it in the side panel.
+- Right-click an item on the map for Copy, Edit and Delete. Copy puts it on the clipboard as GPX, so it pastes
+  into other programs; Ctrl+V on the map pastes GPX (copied here or elsewhere) in as new items.
 - Open one GPX file as the document, or import (merge) any number of GPX 1.0/1.1 files.
 - Export everything, or only the selection, choosing waypoints, routes and/or tracks. Output is GPX 1.1.
 - Convert track -> route (unique route-point names, symbols, optional thinning to a maximum point count)
   and route -> track. Also waypoints -> route, route points -> waypoints, reverse, simplify, join segments.
 - Survey Grid tool (F5): click a base point, enter the point spacing and the grid width and height in points,
   then rotate the preview clockwise or counterclockwise (buttons, `[` / `]` keys, typed heading, or drag the
-  blue dot) and create the points as waypoints. Trace them with + Route or + Track: clicks snap to waypoints.
+  blue dot) and create the points as waypoints. Trace them with Create New > Route or Track: clicks snap to waypoints.
 - Measure Line (F6) and Measure Area (F7): draw and edit lines and polygons with a live readout of length, or
   area and perimeter, in nautical miles / metres / feet and acres / m2 / ft2 / hectares / sq nm. Lines are
   saved as tracks; polygons as closed tracks with `<type>Polygon</type>`, which reload as polygons.
   All distances, bearings and areas are computed on the WGS84 ellipsoid.
 - Name labels for waypoints, routes and tracks can be switched on and off separately in the View menu
   (Ctrl+1 / Ctrl+2 / Ctrl+3), or all together with Ctrl+L or the toolbar Labels box.
-- Base maps: satellite imagery, NOAA nautical chart, NOAA ENC, plus a NOAA chart overlay with adjustable
-  opacity and your own XYZ/WMS layers (View > Add Custom Map Layer). Maps need an internet connection.
+  Labels are decluttered: each is placed beside its point where it overlaps no other label or point, so
+  zoomed out only some are shown and more appear as you zoom in. Selected items are labelled first.
+- Base maps: NOAA nautical chart (the default), satellite imagery, NOAA ENC, Esri ocean and street maps, and
+  your own XYZ/WMS layers (View > Add Custom Map Layer). Maps need an internet connection.
 
 ## Install (optional)
 `GPX-Pro-Setup-<version>.exe` installs the program for the current Windows user, adds Start menu and

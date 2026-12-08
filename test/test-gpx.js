@@ -155,11 +155,13 @@ test('distance and bearing', () => {
 });
 
 test('coordinate formatting and parsing', () => {
-  assert.strictEqual(GPX.formatLat(30.3935, 'ddm'), "N 30° 23.6100'");
-  assert.strictEqual(GPX.formatLon(-87.2169, 'ddm'), "W 087° 13.0140'");
+  assert.strictEqual(GPX.formatLat(30.3935, 'ddm'), "N 30° 23.610'");
+  assert.strictEqual(GPX.formatLon(-87.2169, 'ddm'), "W 087° 13.014'");
   assert.strictEqual(GPX.formatLon(-87.2169, 'dd'), '-87.216900°');
   const close = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, x + ' vs ' + y);
   close(GPX.parseCoord("N 30° 23.6100'", true), 30.3935);
+  assert.strictEqual(GPX.formatLat(30.99999999, 'ddm'), "N 31° 00.000'"); // minutes that round to 60 carry into the degrees
+  assert.strictEqual(GPX.formatLon(-87.00004, 'ddm'), "W 087° 00.002'");
   close(GPX.parseCoord("W 087° 13.0140'", false), -87.2169);
   close(GPX.parseCoord('-87.2169', false), -87.2169);
   close(GPX.parseCoord('87 13.014 W', false), -87.2169);

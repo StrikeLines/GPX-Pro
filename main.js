@@ -73,17 +73,22 @@ function buildMenu() {
       ],
     },
     {
+      label: 'C&reate New',
+      submenu: [
+        { label: 'Waypoint', accelerator: 'F2', click: cmd('tool-waypoint') },
+        { label: 'Route', accelerator: 'F3', click: cmd('tool-route') },
+        { label: 'Track', accelerator: 'F4', click: cmd('tool-track') },
+        { type: 'separator' },
+        { label: 'Waypoint from Coordinates…', click: cmd('wpt-coords') },
+      ],
+    },
+    {
       label: '&Tools',
       submenu: [
         { label: 'Select / Edit', accelerator: 'F1', click: cmd('tool-select') },
-        { label: 'New Waypoint', accelerator: 'F2', click: cmd('tool-waypoint') },
-        { label: 'New Route', accelerator: 'F3', click: cmd('tool-route') },
-        { label: 'New Track', accelerator: 'F4', click: cmd('tool-track') },
         { label: 'Survey Grid…', accelerator: 'F5', click: cmd('tool-grid') },
         { label: 'Measure Line', accelerator: 'F6', click: cmd('tool-line') },
         { label: 'Measure Area (Polygon)', accelerator: 'F7', click: cmd('tool-polygon') },
-        { type: 'separator' },
-        { label: 'New Waypoint from Coordinates…', click: cmd('wpt-coords') },
       ],
     },
     {

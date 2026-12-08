@@ -541,8 +541,8 @@
     }
     // degrees + decimal minutes, the usual marine format
     let d = Math.floor(a), m = (a - d) * 60;
-    if (+m.toFixed(4) >= 60) { m = 0; d++; }
-    return hemi + ' ' + pad(d, w) + '° ' + m.toFixed(4).padStart(7, '0') + "'";
+    if (+m.toFixed(3) >= 60) { m = 0; d++; }
+    return hemi + ' ' + pad(d, w) + '° ' + m.toFixed(3).padStart(6, '0') + "'";
   }
 
   const formatLat = (v, fmt) => fmtPart(v, true, fmt);
