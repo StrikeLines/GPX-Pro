@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const zip = require('./src/zip');
 
+const isMac = process.platform === 'darwin';
 let win = null;
 let dirty = false;
 let rendererReady = false;
@@ -132,7 +133,12 @@ function sendFiles(paths) {
 const cmd = (name) => () => win && win.webContents.send('menu', name);
 
 function buildMenu() {
-  const template = [
+  const about = () => dialog.showMessageBox(win, {
+    type: 'info', title: 'About GPX Pro',
+    message: 'GPX Pro ' + app.getVersion(),
+    detail: 'GPX waypoint, route and track editor.\nElectron ' + process.versions.electron,
+  });
+  let template = [
     {
       label: '&File',
       submenu: [
@@ -144,14 +150,14 @@ function buildMenu() {
         { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: cmd('saveas') },
         { label: 'Export…', accelerator: 'CmdOrCtrl+E', click: cmd('export') },
         { type: 'separator' },
-        { role: 'quit', label: 'Exit' },
+        isMac ? { role: 'close' } : { role: 'quit', label: 'Exit' },
       ],
     },
     {
       label: '&Edit',
       submenu: [
         { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: cmd('undo') },
-        { label: 'Redo', accelerator: 'CmdOrCtrl+Y', click: cmd('redo') },
+        { label: 'Redo', accelerator: isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y', click: cmd('redo') },
         { type: 'separator' },
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
         { type: 'separator' },
@@ -218,14 +224,28 @@ function buildMenu() {
       label: '&Help',
       submenu: [
         { label: 'Quick Help', click: cmd('help') },
-        { label: 'About', click: () => dialog.showMessageBox(win, {
-          type: 'info', title: 'About GPX Pro',
-          message: 'GPX Pro ' + app.getVersion(),
-          detail: 'GPX waypoint, route and track editor.\nElectron ' + process.versions.electron,
-        }) },
-      ],
+        isMac ? null : { label: 'About', click: about },
+      ].filter(Boolean),
     },
   ];
+  if (isMac) {
+    // the application menu (About, Hide, Quit) and the Window menu that every Mac program has
+    template.unshift({
+      label: app.name,
+      submenu: [
+        { label: 'About GPX Pro', click: about },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    });
+    template.splice(template.length - 1, 0, { role: 'windowMenu' });
+    // Windows menu mnemonics (&File) mean nothing on a Mac
+    template = template.map((m) => (m.label ? Object.assign({}, m, { label: m.label.replace(/&/g, '') }) : m));
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
@@ -264,7 +284,7 @@ function createWindow() {
     });
     if (choice === 1) e.preventDefault();
   });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; rendererReady = false; });
 }
 
 ipcMain.handle('ready', () => {
@@ -340,11 +360,22 @@ if (!app.requestSingleInstanceLock()) {
     win.focus();
     sendFiles(gpxArgs(argv.slice(1)));
   });
+  // macOS hands over files opened from Finder or dropped on the Dock icon with this event, not on the
+  // command line; when the program is being started by it, the event comes before the app is ready.
+  app.on('open-file', (e, filePath) => {
+    e.preventDefault();
+    if (!formatOf(filePath)) return;
+    if (app.isReady() && !win) { pendingFiles.push(filePath); createWindow(); return; }
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+    sendFiles([filePath]);
+  });
   app.whenReady().then(() => {
     serveOverlays();
-    pendingFiles = gpxArgs(process.argv.slice(1));
+    pendingFiles = pendingFiles.concat(gpxArgs(process.argv.slice(1)));
     buildMenu();
     createWindow();
   });
-  app.on('window-all-closed', () => app.quit());
+  // On a Mac the program stays in the Dock with no window open; clicking its icon opens a new one.
+  app.on('window-all-closed', () => { if (!isMac) app.quit(); });
+  app.on('activate', () => { if (!win && app.isReady()) createWindow(); });
 }

@@ -10,7 +10,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/test-gpx.js && node test/test-labels.js && node test/test-symbols.js && node test/test-formats.js && node test/test-overlays.js",
-    "package": "node build.js"
+    "package": "node build.js",
+    "package:mac": "node build-mac.js"
   },
   "dependencies": {
     "leaflet": "^1.9.4"

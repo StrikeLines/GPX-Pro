@@ -74,7 +74,12 @@
   const fmtLon = (v) => GPX.formatLon(v, settings.coordFmt);
   const keyOf = (type, o) => type + ':' + o.id;
   const plural = (n, word) => n.toLocaleString() + ' ' + word + (n === 1 ? '' : 's');
-  const status = (msg) => { $('#st-msg').textContent = msg; };
+  const isMac = window.api.platform === 'darwin';
+  // Shortcut names in messages are written for Windows; on a Mac they read Cmd+Z, Cmd+Shift+Z and so on.
+  const keyText = (t) => (isMac ? String(t).replace(/Ctrl\+Y/g, 'Cmd+Shift+Z').replace(/Ctrl/g, 'Cmd').replace(/\bDel\b/g, 'Delete') : t);
+  // Ctrl-click adds to a selection; on a Mac Ctrl-click is a right-click, so Cmd-click does it.
+  const addKey = (e) => e.ctrlKey || e.metaKey;
+  const status = (msg) => { $('#st-msg').textContent = keyText(msg); };
 
   function find(key) {
     if (!key) return null;
@@ -282,7 +287,7 @@
       const oe = e.originalEvent;
       // a waypoint lying on (or next to) a route or track wins over the line underneath it
       const w = key[0] !== 'w' && e.containerPoint ? snapWaypoint(e.containerPoint) : null;
-      select(w ? keyOf('w', w) : key, oe.ctrlKey || oe.shiftKey);
+      select(w ? keyOf('w', w) : key, addKey(oe) || oe.shiftKey);
     });
     layer.on('contextmenu', (e) => {
       if (state.tool !== 'select') return;
@@ -471,7 +476,7 @@
       L.DomEvent.on(tip.getElement(), 'click', (e) => {
         L.DomEvent.stop(e);
         if (state.tool !== 'select' || map.dragging.moved()) return;
-        select(c.key, e.ctrlKey || e.shiftKey);
+        select(c.key, addKey(e) || e.shiftKey);
       });
       L.DomEvent.on(tip.getElement(), 'dblclick', L.DomEvent.stop);
       L.DomEvent.on(tip.getElement(), 'contextmenu', (e) => {
@@ -638,7 +643,7 @@
     const item = ([label, hint, fn, cls]) => h('button', {
       class: 'ctx-item' + (cls ? ' ' + cls : ''), role: 'menuitem',
       onclick: () => { closeCtxMenu(); fn(); },
-    }, h('span', {}, label), h('span', { class: 'ctx-hint' }, hint || ''));
+    }, h('span', {}, label), h('span', { class: 'ctx-hint' }, keyText(hint || '')));
     ctxMenu = h('div', { id: 'ctxmenu', role: 'menu', oncontextmenu: (e) => e.preventDefault() },
       h('div', { class: 'ctx-title' }, title), items.map(item));
     document.body.append(ctxMenu);
@@ -1366,7 +1371,7 @@
       const f = folderByName(fr.dataset.folder);
       if (!f) return;
       if (e.target.closest('.caret')) { f.open = !f.open; renderList(); return; }
-      return selectFolder(f.name, e.ctrlKey || e.shiftKey);
+      return selectFolder(f.name, addKey(e) || e.shiftKey);
     }
     const row = e.target.closest('.row');
     if (!row) return;
@@ -1375,7 +1380,7 @@
       const keys = listRow('.row[data-key]').map((r) => r.dataset.key); // in the order shown
       const a = keys.indexOf(state.anchor), b = keys.indexOf(key);
       if (a >= 0 && b >= 0) {
-        if (!e.ctrlKey) state.sel.clear();
+        if (!addKey(e)) state.sel.clear();
         const step = a <= b ? 1 : -1;
         for (let i = a; i !== b + step; i += step) state.sel.add(keys[i]);
         state.vertex = null;
@@ -1383,9 +1388,9 @@
         return;
       }
     }
-    select(key, e.ctrlKey);
+    select(key, addKey(e));
     const f = find(key);
-    if (f && state.sel.has(key) && !e.ctrlKey) {
+    if (f && state.sel.has(key) && !addKey(e)) {
       const b = boundsOf([f]);
       if (!map.getBounds().intersects(b)) zoomTo([f]);
     }
@@ -1497,7 +1502,7 @@
             btn('Delete', 'delete', 'danger')));
       } else {
         box.append(h('div', { class: 'empty' },
-          'Click an item on the map or in the list to edit it. Ctrl-click or Shift-click selects several.'));
+          keyText('Click an item on the map or in the list to edit it. Ctrl-click or Shift-click selects several.')));
       }
       return;
     }
@@ -1828,7 +1833,7 @@
     }
     if (e.button !== 0 || !boxMode || state.tool !== 'select') return;
     const p = map.mouseEventToContainerPoint(e);
-    boxDrag = { start: p, end: p, el: null, add: e.ctrlKey || e.shiftKey };
+    boxDrag = { start: p, end: p, el: null, add: addKey(e) || e.shiftKey };
     e.preventDefault(); // no text selection while dragging
   }, true);
 
@@ -1918,8 +1923,8 @@
     if (state.tool === 'select') {
       // a click that just misses a waypoint dot still picks it, so small dots are easy to hit
       const w = e.containerPoint && snapWaypoint(e.containerPoint);
-      if (w) select(keyOf('w', w), e.originalEvent.ctrlKey || e.originalEvent.shiftKey);
-      else if (!e.originalEvent.ctrlKey) clearSelection();
+      if (w) select(keyOf('w', w), addKey(e.originalEvent) || e.originalEvent.shiftKey);
+      else if (!addKey(e.originalEvent)) clearSelection();
       return;
     }
     if (state.tool === 'waypoint') { const w = addWaypoint(ll.lat, ll.lng); status('Added ' + w.name); return; }
@@ -2486,15 +2491,15 @@
     return alertBox('Quick help', [
       'FILES  Open replaces the document; Import merges more files into it. Besides GPX, both read Google Earth KML / KMZ, Garmin chartplotter ADM, Lowrance / Simrad USR and Humminbird HWR / HT files (waypoints, routes and tracks; depths are kept). You can also drag files onto the window. Save always writes GPX: a document opened from another format is saved as a new .gpx file. Export writes everything or just the selection as GPX, KML or KMZ, and lets you choose waypoints, routes and/or tracks.',
       'OVERLAYS  A KML / KMZ file with image overlays (a single image such as a side-scan picture, or a tiled super-overlay mosaic from Global Mapper, SonarTRX, DeepView and others) is shown under your waypoints and listed on the Overlays tab. Only the tiles the view needs are read, so large mosaics open at once. Use the checkbox to show or hide one, click it to set its opacity, change the order or remove it, and double-click it to zoom to it. Overlays are view only: they are not part of the document and are not saved in the GPX. A KML / KMZ with only overlays does not replace the open document.',
-      'CREATE  New menu: Waypoint (F2): click the map. Route (F3) / Track (F4): click each point, double-click or Enter to finish. Waypoint from Coordinates types one in; Waypoint Folder (Ctrl+Shift+N) adds a folder. Esc or F1 returns to Select. (File > New starts a new document.)',
+      keyText('CREATE  New menu: Waypoint (F2): click the map. Route (F3) / Track (F4): click each point, double-click or Enter to finish. Waypoint from Coordinates types one in; Waypoint Folder (Ctrl+Shift+N) adds a folder. Esc or F1 returns to Select. (File > New starts a new document.)'),
       'MEASURE  Measure Line and Measure Area: click the points, double-click or Enter to finish. The panel at the bottom of the map shows length, or area and perimeter, live while you draw and while you drag handles afterwards. Lines are saved as tracks and polygons as closed tracks, so they are listed under Tracks and go into GPX files like everything else.',
       'SURVEY GRID  Tools > Survey Grid (F5): click the base point, enter the point spacing and the width and height in points, then rotate the preview with the buttons, the [ and ] keys (Shift for 0.1°) or by dragging the blue dot. Drag the yellow dot to move it. Create points adds them as waypoints. Then use New > Route (F3) and click the points in order; clicks snap to them.',
-      'EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. To select many waypoints at once click Box Select (F8) on the toolbar and drag a box around them (hold Ctrl or Shift to add to the selection); the button stays down until you click it again, and while it is down the map pans with a right- or middle-button drag, or a drag with Space held. Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints), Change Colour (tracks and routes), Track → Route / Route → Track and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
-      'LABELS  View menu: turn waypoint, route and track name labels on or off separately (Ctrl+1, Ctrl+2, Ctrl+3). Ctrl+L or the Labels box in the toolbar switches them all. Labels are placed around their points so that they never overlap; where points are crowded only some are labelled, and more appear as you zoom in. Selected items are always labelled first.',
+      keyText('EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. To select many waypoints at once click Box Select (F8) on the toolbar and drag a box around them (hold Ctrl or Shift to add to the selection); the button stays down until you click it again, and while it is down the map pans with a right- or middle-button drag, or a drag with Space held. Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints), Change Colour (tracks and routes), Track → Route / Route → Track and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.'),
+      keyText('LABELS  View menu: turn waypoint, route and track name labels on or off separately (Ctrl+1, Ctrl+2, Ctrl+3). Ctrl+L or the Labels box in the toolbar switches them all. Labels are placed around their points so that they never overlap; where points are crowded only some are labelled, and more appear as you zoom in. Selected items are always labelled first.'),
       'SYMBOLS  Each waypoint symbol name in the document gets its own colour and shape, on the map, in the list and beside the Symbol field, so waypoints with the same symbol look alike. The icon does not picture what the symbol means; the same name always gets the same icon. Waypoints with no symbol, or the symbol Waypoint, are red dots. The symbol text in the file is not changed.',
-      'FOLDERS  New Folder (above the waypoint list, or Ctrl+Shift+N) adds a folder and lets you type its name. Drag waypoints onto a folder to move them in, or to the space at the bottom of the list to take them out; Ctrl/Shift-click first to drag several. Or right-click the selection > Move to Folder (Ctrl+M) to pick a folder or make a new one. Click a folder to select its waypoints, click its arrow to open or close it, double-click to rename. Right-click a folder to export just its waypoints, rename or delete it. Folders are saved in the GPX file; other programs ignore them.',
+      keyText('FOLDERS  New Folder (above the waypoint list, or Ctrl+Shift+N) adds a folder and lets you type its name. Drag waypoints onto a folder to move them in, or to the space at the bottom of the list to take them out; Ctrl/Shift-click first to drag several. Or right-click the selection > Move to Folder (Ctrl+M) to pick a folder or make a new one. Click a folder to select its waypoints, click its arrow to open or close it, double-click to rename. Right-click a folder to export just its waypoints, rename or delete it. Folders are saved in the GPX file; other programs ignore them.'),
       'SORT  The Sort list orders waypoints by name, symbol, time, elevation, latitude or longitude, and the arrow button reverses it. In Manual order you can drag waypoints up and down to reorder them; that order is the order in the saved file.',
-      'SELECT  Ctrl-click adds to the selection; Shift-click in the list selects a range. Del deletes. Ctrl+Z / Ctrl+Y undo and redo.',
+      keyText('SELECT  Ctrl-click adds to the selection; Shift-click in the list selects a range. Del deletes. Ctrl+Z / Ctrl+Y undo and redo.'),
       'CONVERT  Convert menu, or right-click a track or route. Track → Route writes a navigable route: every route point gets a unique name and a symbol, and long tracks can be thinned to a maximum point count. Route → Track does the reverse.',
     ].join('\n\n'));
   }
@@ -2622,6 +2627,7 @@
       gridRotate((e.code === 'BracketLeft' ? -1 : 1) * (e.shiftKey ? 0.1 : 1));
     }
     else if (e.key === 'Backspace' && draw) { e.preventDefault(); drawUndoPoint(); }
+    else if (e.key === 'Backspace' && isMac && state.sel.size) { e.preventDefault(); run('delete'); }
   });
 
   const SUPPORTED = /\.(gpx|kml|kmz|adm|usr|hwr|ht)$/i;

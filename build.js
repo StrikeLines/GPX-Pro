@@ -14,5 +14,5 @@ packager({
   overwrite: true,
   asar: false, // keep the app source readable in resources/app
   prune: true,
-  ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/build\.js$/, /^\/installer($|\/)/, /^\/\.git/],
+  ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/build(-mac)?\.js$/, /^\/installer($|\/)/, /^\/mac($|\/)/, /^\/docs($|\/)/, /^\/\.git/],
 }).then((paths) => console.log('Built: ' + paths.join(', ')));

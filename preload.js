@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  platform: process.platform,
   ready: () => ipcRenderer.invoke('ready'),
   openDialog: (multi) => ipcRenderer.invoke('open-dialog', multi),
   readFiles: (paths) => ipcRenderer.invoke('read-files', paths),
