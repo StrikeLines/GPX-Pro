@@ -16,11 +16,22 @@ GPX files can be passed on the command line (or dragged onto the exe or the wind
   label or its row in the list to select it and edit it in the side panel.
 - Box Select (toolbar button or F8) turns left-drag into a selection box: drag around waypoints to select
   them (Ctrl/Shift adds). Click it again to go back to dragging to pan.
-- Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints at once), Track -> Route /
+- Image overlays: KML / KMZ ground overlays show under your waypoints, on the Overlays tab. A single image
+  (DeepView and other side-scan exports) or a tiled super-overlay mosaic (Global Mapper, GDAL, SonarTRX and
+  others: Regions with level-of-detail limits, nested folders or NetworkLinks) is supported, as are rotated
+  images and gx:LatLonQuad. Only the tiles the view needs are read from the KMZ, so mosaics of hundreds of MB
+  open at once. Show / hide, opacity, stacking order, zoom to and remove; overlays are view only and are not
+  saved in the GPX. A KML / KMZ holding only overlays does not replace the open document.
+- Tracks and routes can have their own line colour: pick one of Garmin's 16 display colours in the panel, or
+  right-click several and choose Change Colour. It is saved as a Garmin DisplayColor, which BaseCamp and
+  chartplotters show, read from KML styles on import and written to KML / KMZ exports.
+- Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints at once), Change Colour (tracks and routes), Track -> Route /
   Route -> Track and Delete. Copy puts it on the clipboard as GPX, so it pastes
   into other programs; Ctrl+V on the map pastes GPX (copied here or elsewhere) in as new items.
-- Open one GPX file as the document, or import (merge) any number of GPX 1.0/1.1 files.
-- Export everything, or only the selection, choosing waypoints, routes and/or tracks. Output is GPX 1.1.
+- Open one file as the document, or import (merge) any number of files: GPX 1.0/1.1, Google Earth KML / KMZ,
+  Garmin chartplotter ADM, Lowrance / Simrad USR (versions 2-6) and Humminbird HWR / HT. Waypoints, routes and
+  tracks are read, with depths where the format has them. KML folders become waypoint folders.
+- Export everything, or only the selection, choosing waypoints, routes and/or tracks, as GPX 1.1, KML or KMZ.
 - Convert track -> route (unique route-point names, symbols, optional thinning to a maximum point count)
   and route -> track (Convert menu or right-click). Also waypoints -> route, route points -> waypoints, reverse, simplify, join segments.
 - Survey Grid (Tools menu, F5): click a base point, enter the point spacing and the grid width and height in points,

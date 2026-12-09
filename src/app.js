@@ -26,6 +26,7 @@
     vertex: null,        // { si, i } selected point of the single selected route/track
     tool: 'select',
     tab: 'w',
+    ovSel: null,         // id of the image overlay selected on the Overlays tab
     filter: '',
     file: null,
     dirty: false,
@@ -95,7 +96,7 @@
 
   function setDirty(d) {
     state.dirty = d;
-    window.api.setState({ dirty: d, file: state.file });
+    window.api.setState({ dirty: d, file: state.file || state.saveName }); // saveName: opened from KML, ADM, ...
   }
 
   // ------------------------------------------------------------------ undo / redo
@@ -240,6 +241,11 @@
   const labelLayer = L.layerGroup().addTo(map);
   const drawLayer = L.layerGroup().addTo(map);
   const handleLayer = L.layerGroup().addTo(map);
+  // Image overlays from KML / KMZ (view only: they are not part of the document and are not saved in the GPX)
+  const overlays = Overlays.createManager(map, {
+    loadText: (src, name) => window.api.overlayText(src, name),
+    onChange: () => { if (state.tab === 'o') renderList(); },
+  });
   const layerOf = new Map();
 
   let baseLayer = null;
@@ -338,6 +344,9 @@
     _containsPoint(p) { return p.distanceTo(this._point) <= this._radius * this._reach() + this._clickTolerance(); },
   });
 
+  // A route's or track's own line colour (gpxx:DisplayColor), or '' to draw it in the default colour.
+  const lineHex = (o) => GPX.colorHex(GPX.lineColor(o));
+
   function renderMap() {
     updateSymIcons();
     objLayer.clearLayers();
@@ -345,14 +354,15 @@
     for (const t of state.tracks) {
       const k = keyOf('t', t), s = state.sel.has(k);
       const ll = t.segments.map((seg) => seg.map((p) => [p.lat, p.lon]));
+      const c = s ? COLORS.sel : lineHex(t) || (t.polygon ? COLORS.p : COLORS.t);
       bindObject(t.polygon
-        ? L.polygon(ll, { renderer: canvas, color: s ? COLORS.sel : COLORS.p, weight: s ? 3.5 : 2.5, fillColor: s ? COLORS.sel : COLORS.p, fillOpacity: 0.18 })
-        : L.polyline(ll, { renderer: canvas, color: s ? COLORS.sel : COLORS.t, weight: s ? 4 : 2.5 }), k, t.name);
+        ? L.polygon(ll, { renderer: canvas, color: c, weight: s ? 3.5 : 2.5, fillColor: c, fillOpacity: 0.18 })
+        : L.polyline(ll, { renderer: canvas, color: c, weight: s ? 4 : 2.5 }), k, t.name);
     }
     for (const r of state.routes) {
       const k = keyOf('r', r), s = state.sel.has(k);
       bindObject(L.polyline(r.points.map((p) => [p.lat, p.lon]),
-        { renderer: canvas, color: s ? COLORS.sel : COLORS.r, weight: s ? 4 : 3 }), k, r.name);
+        { renderer: canvas, color: s ? COLORS.sel : lineHex(r) || COLORS.r, weight: s ? 4 : 3 }), k, r.name);
     }
     for (const w of state.waypoints) {
       const k = keyOf('w', w), s = state.sel.has(k);
@@ -651,6 +661,7 @@
       ['Zoom To', '', () => zoomTo(selected())],
       selected('w').length ? ['Move to Folder…', 'Ctrl+M', cmdMoveToFolder] : null,
       selected('w').length > 1 ? ['Change Symbol…', '', cmdChangeSymbol] : null,
+      selected('t').length || selected('r').length ? ['Change Colour…', '', cmdChangeColor] : null,
       selected('t').length ? ['Track → Route…', '', cmdTrackToRoute] : null,
       selected('r').length ? ['Route → Track', '', cmdRouteToTrack] : null,
       ['Delete', 'Del', cmdDelete, 'danger'],
@@ -768,6 +779,7 @@
   }
 
   function visibleList() {
+    if (state.tab === 'o') return [];
     const q = state.filter.trim().toLowerCase();
     const arr = state[TYPES[state.tab]];
     return q ? arr.filter((o) => (o.name || '').toLowerCase().includes(q)) : arr;
@@ -775,11 +787,13 @@
 
   function renderList() {
     for (const t of 'wrt') $('#cnt-' + t).textContent = state[TYPES[t]].length.toLocaleString();
+    $('#cnt-o').textContent = overlays.list().length;
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
     $('#listbar').classList.toggle('hidden', state.tab !== 'w');
     const list = $('#list');
     list.textContent = '';
     if (state.tab === 'w') return renderWaypointList(list);
+    if (state.tab === 'o') return renderOverlayList(list);
     const items = visibleList();
     if (!items.length) {
       list.append(h('div', { class: 'empty' }, state.filter ? 'Nothing matches the filter.' :
@@ -789,12 +803,150 @@
     const frag = document.createDocumentFragment();
     items.slice(0, MAX_LIST_ROWS).forEach((o) => {
       const key = keyOf(state.tab, o);
+      const hex = lineHex(o);
       frag.append(h('div', { class: 'row' + (state.sel.has(key) ? ' sel' : ''), 'data-key': key },
+        h('span', { class: 'lc' + (hex ? '' : ' none'), style: hex ? 'background:' + hex : '' }),
         h('span', { class: 'nm' }, o.name || '(unnamed)'),
         h('span', { class: 'info' }, listInfo(state.tab, o))));
     });
     if (items.length > MAX_LIST_ROWS) frag.append(tooManyRows(items.length));
     list.append(frag);
+  }
+
+  // ---------------------------------------------------------------- image overlays
+
+  const selOverlay = () => overlays.list().find((o) => o.id === state.ovSel) || null;
+  const ovInfo = (ov) => (ov.images === 1 && !ov.links ? '1 image' : ov.links ? plural(ov.links, 'linked file') + (ov.images ? ', ' + plural(ov.images, 'image') : '')
+    : plural(ov.images, 'tile')) + (ov.missing ? ' \u00B7 ' + ov.missing + ' missing' : '');
+
+  function renderOverlayList(list) {
+    const all = overlays.list().reverse(); // the top one first, as it is drawn
+    const stop = (e) => e.stopPropagation();
+    list.append(h('div', { class: 'ovbar' }, h('button', { onclick: (e) => { stop(e); cmdAddOverlay(); } }, 'Add Overlay\u2026'),
+      h('span', { class: 'ctx-hint' }, 'KML / KMZ images, view only')));
+    if (!all.length) {
+      list.append(h('div', { class: 'empty' }, 'No image overlays. Open, import or drag in a KML / KMZ file with ground overlays ' +
+        '(a single image or a tiled super-overlay, such as a side-scan mosaic) to show it under your waypoints. Overlays are not saved in the GPX.'));
+      return;
+    }
+    for (const ov of all) {
+      const cb = h('input', { type: 'checkbox', title: 'Show or hide' });
+      cb.checked = ov.visible;
+      cb.addEventListener('click', stop);
+      cb.addEventListener('change', () => { overlays.setVisible(ov, cb.checked); renderProps(); });
+      const row = h('div', { class: 'row orow' + (state.ovSel === ov.id ? ' sel' : ''), 'data-ov': ov.id, title: ov.file },
+        cb, h('span', { class: 'nm' }, ov.name), h('span', { class: 'info' }, ovInfo(ov)));
+      row.addEventListener('click', (e) => { stop(e); state.ovSel = ov.id; renderList(); renderProps(); });
+      row.addEventListener('dblclick', (e) => { stop(e); zoomToOverlay(ov); });
+      row.addEventListener('contextmenu', (e) => {
+        stop(e); e.preventDefault();
+        state.ovSel = ov.id; renderList(); renderProps();
+        showMenu('Overlay: ' + ov.name, [
+          ['Zoom To', '', () => zoomToOverlay(ov)],
+          [ov.visible ? 'Hide' : 'Show', '', () => { overlays.setVisible(ov, !ov.visible); refreshOverlays(); }],
+          ['Remove', '', () => removeOverlay(ov), 'danger'],
+        ], e.clientX, e.clientY);
+      });
+      list.append(row);
+    }
+  }
+
+  function refreshOverlays() { renderList(); renderProps(); }
+
+  function zoomToOverlay(ov) {
+    const b = overlays.bounds(ov);
+    if (b && b.isValid()) map.fitBounds(b, { padding: [20, 20] });
+  }
+
+  function removeOverlay(ov) {
+    overlays.remove(ov);
+    if (state.ovSel === ov.id) state.ovSel = null;
+    refreshOverlays();
+    status('Removed the overlay "' + ov.name + '"');
+  }
+
+  function renderOverlayProps(box) {
+    const ov = selOverlay();
+    if (!ov) {
+      box.append(h('div', { class: 'empty' }, overlays.list().length ? 'Click an overlay to set its opacity, zoom to it or remove it. ' +
+        'The checkbox shows or hides it.' : 'Image overlays show under the waypoints, routes and tracks.'));
+      return;
+    }
+    const range = h('input', { type: 'range', min: '0', max: '100', step: '5' });
+    range.value = String(Math.round(ov.opacity * 100));
+    const pct = h('span', { class: 'ctx-hint' }, range.value + '%');
+    range.addEventListener('input', () => { overlays.setOpacity(ov, range.value / 100); pct.textContent = range.value + '%'; });
+    const all = overlays.list(), i = all.indexOf(ov);
+    box.append(h('h3', {}, 'Image overlay'),
+      h('div', { class: 'field' }, h('label', {}, 'Name'), h('div', { class: 'ro' }, ov.name)),
+      ov.file ? h('div', { class: 'field' }, h('label', {}, 'File'), h('div', { class: 'ro path' }, ov.file)) : null,
+      h('div', { class: 'field' }, h('label', {}, 'Opacity'), h('div', { class: 'opac' }, range, pct)),
+      h('div', { class: 'stats' }, ovInfo(ov) + (ov.visible ? '' : ' \u00B7 hidden')),
+      h('div', { class: 'btnrow' },
+        h('button', { onclick: () => zoomToOverlay(ov) }, 'Zoom to'),
+        h('button', { onclick: () => { overlays.setVisible(ov, !ov.visible); refreshOverlays(); } }, ov.visible ? 'Hide' : 'Show'),
+        all.length > 1 ? h('button', { disabled: i === all.length - 1, title: 'Draw it over the overlay above it in the list',
+          onclick: () => { overlays.move(ov, 1); refreshOverlays(); } }, 'Up') : null,
+        all.length > 1 ? h('button', { disabled: i === 0, onclick: () => { overlays.move(ov, -1); refreshOverlays(); } }, 'Down') : null,
+        h('button', { class: 'danger', onclick: () => removeOverlay(ov) }, 'Remove')));
+  }
+
+  /** Adds the image overlays of KML / KMZ file records; returns the overlays added. */
+  function addOverlays(files, problems) {
+    const added = [];
+    for (const f of files) {
+      if (f.error || f.format !== 'kml' || !f.source) continue;
+      const open = overlays.list().find((o) => o.file && o.file.toLowerCase() === String(f.path).toLowerCase());
+      if (open) { // the same file again: show the one already open
+        if (!open.visible) overlays.setVisible(open, true);
+        added.push(open);
+        continue;
+      }
+      try {
+        const ov = overlays.add(f);
+        if (ov) added.push(ov);
+      } catch (e) {
+        if (problems) problems.push(f.name + ': ' + e.message);
+      }
+    }
+    if (added.length) state.ovSel = added[added.length - 1].id;
+    return added;
+  }
+
+  // Files that hold nothing but image overlays (no waypoints, routes or tracks) need not touch the document.
+  function overlayOnly(files) {
+    return files.length > 0 && files.every((f) => {
+      if (f.error || f.format !== 'kml') return false;
+      try {
+        const d = Formats.readKml(f.text);
+        if (d.waypoints.length || d.routes.length || d.tracks.length) return false;
+        const p = Overlays.parse(f.text, '', '');
+        return p.images + p.links > 0;
+      } catch (e) { return false; }
+    });
+  }
+
+  async function cmdAddOverlay() {
+    const files = (await window.api.openDialog(true)).filter((f) => f.error || f.format === 'kml');
+    if (!files.length) return;
+    const problems = [];
+    const added = addOverlays(files, problems);
+    for (const f of files) if (f.error) problems.push(f.name + ': ' + f.error);
+    for (const f of files) if (!f.error && !problems.some((p) => p.startsWith(f.name + ':')) && !added.some((o) => o.file === f.path)) problems.push(f.name + ': no image overlays in it');
+    showAdded(added);
+    if (problems.length) await alertBox('Some files have no overlays', problems.join('\n'));
+  }
+
+  function showAdded(added) {
+    if (!added.length) return;
+    state.tab = 'o';
+    refresh();
+    const b = added.map((o) => overlays.bounds(o)).filter(Boolean).reduce((a, x) => a.extend(x), L.latLngBounds([]));
+    // after a zoom animation that is still running, which would otherwise end at its own target and undo this
+    const fit = () => map.fitBounds(b, { padding: [20, 20], animate: false });
+    if (b.isValid()) { if (map._animatingZoom) map.once('zoomend', fit); else fit(); }
+    status('Added ' + (added.length === 1 ? 'the image overlay "' + added[0].name + '" (' + ovInfo(added[0]) + ')' : plural(added.length, 'image overlay')) +
+      '. Overlays are view only and not saved in the GPX.');
   }
 
   const tooManyRows = (n) => h('div', { class: 'empty' }, 'Showing the first ' + MAX_LIST_ROWS.toLocaleString() + ' of ' +
@@ -1098,6 +1250,45 @@
     status('Set the symbol of ' + plural(ws.length, 'waypoint') + ' to ' + (sym ? '"' + sym + '"' : 'none') + ' (Ctrl+Z to undo)');
   }
 
+  function pickColor(n, current) {
+    return new Promise((resolve) => {
+      const box = $('#modal-box');
+      box.textContent = '';
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey, true);
+        $('#modal').classList.add('hidden');
+        modalOpen = false;
+        resolve(v);
+      };
+      const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); } };
+      box.append(h('h2', {}, 'Change colour'),
+        h('p', {}, 'Set the line colour of ' + n + '. These are the colours Garmin chartplotters and BaseCamp show:'),
+        colorSwatches(current, finish),
+        h('div', { class: 'actions' }, h('button', { onclick: () => finish(null) }, 'Cancel')));
+      document.addEventListener('keydown', onKey, true);
+      modalOpen = true;
+      $('#modal').classList.remove('hidden');
+    });
+  }
+
+  async function cmdChangeColor() {
+    const items = [...selected('t'), ...selected('r')];
+    if (!items.length) return status('Select the tracks or routes first');
+    const nt = items.filter((f) => f.type === 't').length, nr = items.length - nt;
+    const what = [nt ? plural(nt, 'track') : '', nr ? plural(nr, 'route') : ''].filter(Boolean).join(' and ');
+    const first = GPX.lineColor(items[0].obj);
+    const same = items.every((f) => GPX.lineColor(f.obj) === first);
+    const c = await pickColor(what, same ? first : null);
+    if (c === null) return;
+    checkpoint();
+    for (const f of items) GPX.setLineColor(f.obj, c, f.type === 'r' ? 'Route' : 'Track');
+    refresh();
+    status('Set the colour of ' + what + ' to ' + (c ? c.replace(/([a-z])([A-Z])/g, '$1 $2') : 'the default') + ' (Ctrl+Z to undo)');
+  }
+
   // Drag and drop in the waypoint list: drag a waypoint (or the selection it belongs to) onto a folder to
   // move it there, onto the space at the bottom to take it out of its folder, or between waypoints to
   // reorder them (in manual order; sorted, a drop on a waypoint moves into that waypoint's folder).
@@ -1232,6 +1423,27 @@
     return f;
   }
 
+  // A row of Garmin's line colours; the first swatch puts the line back to GPX Pro's default colour.
+  function colorSwatches(current, onPick) {
+    const names = ['', ...Object.keys(GPX.LINE_COLORS)];
+    return h('div', { class: 'swatches' }, names.map((n) => h('button', {
+      class: 'swatch' + (n ? '' : ' none') + (n === current ? ' on' : ''),
+      style: n ? 'background:' + GPX.LINE_COLORS[n] : '',
+      title: n ? n.replace(/([a-z])([A-Z])/g, '$1 $2') : 'Default colour', 'data-color': n,
+      onclick: () => onPick(n),
+    })));
+  }
+
+  function colorField(o, kind) {
+    const cur = GPX.lineColor(o);
+    const known = !cur || GPX.LINE_COLORS[cur];
+    return h('div', { class: 'field' }, h('label', {}, 'Colour'),
+      h('div', {}, colorSwatches(known ? cur : null, (n) => {
+        edit(() => GPX.setLineColor(o, n, kind));
+        renderProps();
+      }), known ? null : h('div', { class: 'hint' }, 'Colour from another program: ' + cur)));
+  }
+
   function folderField(o) {
     const sel = h('select', {}, h('option', { value: '' }, '(none)'), state.folders.map((f) => h('option', { value: f.name }, f.name)));
     sel.value = o.folder || '';
@@ -1268,6 +1480,7 @@
     panel.textContent = '';
     // like panel.append, but skips null / false (DOM append would show them as the text "null")
     const box = { append: (...kids) => panel.append(...kids.flat().filter((c) => c !== null && c !== undefined && c !== false)) };
+    if (state.tab === 'o') return renderOverlayProps(box);
     const f = single();
     if (!f) {
       if (state.sel.size > 1) {
@@ -1277,6 +1490,7 @@
           h('div', { class: 'stats' }, plural(n.w, 'waypoint') + ', ' + plural(n.r, 'route') + ', ' + plural(n.t, 'track')),
           h('div', { class: 'btnrow' },
             btn('Zoom to', 'zoomsel'), btn('Export…', 'export'),
+            n.t || n.r ? btn('Colour…', 'change-color') : null,
             n.t ? btn('Tracks → Routes…', 'trk2rte') : null,
             n.r ? btn('Routes → Tracks', 'rte2trk') : null,
             n.w > 1 ? btn('Waypoints → Route', 'wpt2rte') : null,
@@ -1309,6 +1523,7 @@
     const lines = linesOf(f);
     box.append(h('h3', {}, isRoute ? 'Route' : isPoly ? 'Polygon' : 'Track'),
       textField('Name', o, 'name'),
+      colorField(o, isRoute ? 'Route' : 'Track'),
       textField('Description', o, 'desc', { area: true }));
 
     if (isRoute) {
@@ -1911,6 +2126,16 @@
 
   const isEmptyDoc = () => !state.waypoints.length && !state.routes.length && !state.tracks.length;
 
+  /** GPX directly; the other formats are decoded by formats.js and passed through GPX so the items are alike. */
+  function readAny(f) {
+    if (!f.format || f.format === 'gpx') return GPX.parse(f.text);
+    const d = Formats.read(f);
+    const g = GPX.parse(GPX.serialize(d));
+    g.skipped += d.skipped;
+    return g;
+  }
+  const isGpxPath = (p) => /\.gpx$/i.test(p || '');
+
   async function loadFiles(files, replace) {
     if (!files.length) return;
     const add = { waypoints: [], routes: [], tracks: [], folders: [] };
@@ -1919,7 +2144,7 @@
     for (const f of files) {
       if (f.error) { problems.push(f.name + ': ' + f.error); continue; }
       try {
-        const d = GPX.parse(f.text);
+        const d = readAny(f);
         add.waypoints.push(...d.waypoints);
         add.routes.push(...d.routes);
         add.tracks.push(...d.tracks);
@@ -1929,13 +2154,19 @@
         problems.push(f.name + ': ' + e.message);
       }
     }
+    const ovAdded = addOverlays(files, problems);
     const loaded = files.length - problems.length;
-    if (loaded) {
+    const vectors = add.waypoints.length + add.routes.length + add.tracks.length;
+    if (ovAdded.length && !vectors) { // only image overlays: the document stays as it is
+      showAdded(ovAdded);
+    } else if (loaded) {
       if (replace) {
         state.waypoints = add.waypoints; state.routes = add.routes; state.tracks = add.tracks;
         state.folders = [];
         addFolders(add.folders);
-        state.file = files[0].path;
+        // Save writes GPX, so a document opened from another format is saved as a new .gpx file
+        state.file = isGpxPath(files[0].path) ? files[0].path : null;
+        state.saveName = isGpxPath(files[0].path) ? '' : files[0].name.replace(/\.[^.]*$/, '').replace(/\.gpx$/i, '') + '.gpx'; // "x.gpx.adm" saves as x.gpx
         undoStack.length = 0; redoStack.length = 0;
         setDirty(false);
       } else {
@@ -1954,7 +2185,8 @@
       status((replace ? 'Opened ' : 'Imported ') + plural(add.waypoints.length, 'waypoint') + ', ' +
         plural(add.routes.length, 'route') + ', ' + plural(add.tracks.length, 'track') +
         (loaded > 1 ? ' from ' + loaded + ' files' : ' from ' + files.find((f) => !f.error).name) +
-        (skipped ? ' (' + plural(skipped, 'point') + ' with invalid coordinates skipped)' : ''));
+        (skipped ? ' (' + plural(skipped, 'point') + ' with invalid coordinates skipped)' : '') +
+        (ovAdded.length ? ', and ' + plural(ovAdded.length, 'image overlay') + ' (Overlays tab)' : ''));
     }
     if (problems.length) await alertBox('Some files could not be read', problems.join('\n'));
   }
@@ -1972,7 +2204,7 @@
   async function cmdNew() {
     if (!(await confirmDiscard())) return;
     state.waypoints = []; state.routes = []; state.tracks = []; state.folders = [];
-    state.sel.clear(); state.vertex = null; state.file = null;
+    state.sel.clear(); state.vertex = null; state.file = null; state.saveName = '';
     undoStack.length = 0; redoStack.length = 0;
     setDirty(false);
     refresh();
@@ -1980,8 +2212,11 @@
   }
 
   async function cmdOpen() {
+    const files = await window.api.openDialog(false);
+    if (!files.length) return;
+    if (overlayOnly(files)) return loadFiles(files, false); // adds the overlay, keeps the document
     if (!(await confirmDiscard())) return;
-    await loadFiles(await window.api.openDialog(false), true);
+    await loadFiles(files, true);
   }
 
   async function cmdImport() {
@@ -1997,11 +2232,12 @@
   async function cmdSave(saveAs) {
     let target = state.file;
     if (!target || saveAs) {
-      target = await window.api.saveDialog(state.file || 'untitled.gpx');
+      target = await window.api.saveDialog(state.file || state.saveName || 'untitled.gpx', 'gpx');
       if (!target) return;
     }
     if (await writeGpx(target, { waypoints: state.waypoints, routes: state.routes, tracks: state.tracks, folders: state.folders.map((f) => f.name) })) {
       state.file = target;
+      state.saveName = '';
       setDirty(false);
       status('Saved ' + target);
     }
@@ -2011,10 +2247,12 @@
     if (isEmptyDoc()) return status('Nothing to export yet');
     const nSel = state.sel.size;
     const r = await dialog({
-      title: 'Export GPX',
-      text: 'Writes a GPX 1.1 file. The open document is not changed.',
+      title: 'Export',
+      text: 'Writes the items to a new file. The open document is not changed.',
       ok: 'Export…',
       fields: [
+        { id: 'format', label: 'Format', type: 'select', value: settings.exportFormat || 'gpx',
+          options: [['gpx', 'GPX 1.1 (.gpx)'], ['kml', 'Google Earth KML (.kml)'], ['kmz', 'Google Earth KMZ (.kmz)']] },
         { id: 'scope', label: 'Export', type: 'select', value: nSel ? 'sel' : 'all',
           options: [['all', 'Everything'], ['sel', 'Selected items only (' + nSel + ')']] },
         { id: 'w', label: 'Include waypoints', type: 'check', value: true },
@@ -2027,11 +2265,21 @@
     const data = { waypoints: pick('w'), routes: pick('r'), tracks: pick('t') };
     const total = data.waypoints.length + data.routes.length + data.tracks.length;
     if (!total) return alertBox('Nothing to export', 'No items match those choices.');
-    let base = 'export.gpx';
-    if (total === 1) base = ((data.waypoints[0] || data.routes[0] || data.tracks[0]).name || 'export').replace(/[\\/:*?"<>|]/g, '_') + '.gpx';
-    const target = await window.api.saveDialog(base);
+    settings.exportFormat = r.format;
+    saveSettings();
+    let base = 'export';
+    if (total === 1) base = ((data.waypoints[0] || data.routes[0] || data.tracks[0]).name || 'export').replace(/[\\/:*?"<>|]/g, '_');
+    const target = await window.api.saveDialog(base + '.' + r.format, r.format);
     if (!target) return;
-    if (await writeGpx(target, data)) {
+    let ok;
+    if (r.format === 'gpx') ok = await writeGpx(target, data);
+    else {
+      data.folders = state.folders.map((f) => f.name);
+      const res = await window.api.writeFile(target, Formats.writeKml(data, { name: base }), r.format);
+      if (!res.ok) await alertBox('Could not export', res.error);
+      ok = res.ok;
+    }
+    if (ok) {
       status('Exported ' + plural(data.waypoints.length, 'waypoint') + ', ' + plural(data.routes.length, 'route') + ', ' +
         plural(data.tracks.length, 'track') + ' to ' + target);
     }
@@ -2236,11 +2484,12 @@
 
   function cmdHelp() {
     return alertBox('Quick help', [
-      'FILES  Open replaces the document; Import merges more GPX files into it. You can also drag GPX files onto the window. Export writes everything or just the selection, and lets you choose waypoints, routes and/or tracks.',
+      'FILES  Open replaces the document; Import merges more files into it. Besides GPX, both read Google Earth KML / KMZ, Garmin chartplotter ADM, Lowrance / Simrad USR and Humminbird HWR / HT files (waypoints, routes and tracks; depths are kept). You can also drag files onto the window. Save always writes GPX: a document opened from another format is saved as a new .gpx file. Export writes everything or just the selection as GPX, KML or KMZ, and lets you choose waypoints, routes and/or tracks.',
+      'OVERLAYS  A KML / KMZ file with image overlays (a single image such as a side-scan picture, or a tiled super-overlay mosaic from Global Mapper, SonarTRX, DeepView and others) is shown under your waypoints and listed on the Overlays tab. Only the tiles the view needs are read, so large mosaics open at once. Use the checkbox to show or hide one, click it to set its opacity, change the order or remove it, and double-click it to zoom to it. Overlays are view only: they are not part of the document and are not saved in the GPX. A KML / KMZ with only overlays does not replace the open document.',
       'CREATE  New menu: Waypoint (F2): click the map. Route (F3) / Track (F4): click each point, double-click or Enter to finish. Waypoint from Coordinates types one in; Waypoint Folder (Ctrl+Shift+N) adds a folder. Esc or F1 returns to Select. (File > New starts a new document.)',
       'MEASURE  Measure Line and Measure Area: click the points, double-click or Enter to finish. The panel at the bottom of the map shows length, or area and perimeter, live while you draw and while you drag handles afterwards. Lines are saved as tracks and polygons as closed tracks, so they are listed under Tracks and go into GPX files like everything else.',
       'SURVEY GRID  Tools > Survey Grid (F5): click the base point, enter the point spacing and the width and height in points, then rotate the preview with the buttons, the [ and ] keys (Shift for 0.1°) or by dragging the blue dot. Drag the yellow dot to move it. Create points adds them as waypoints. Then use New > Route (F3) and click the points in order; clicks snap to them.',
-      'EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. To select many waypoints at once click Box Select (F8) on the toolbar and drag a box around them (hold Ctrl or Shift to add to the selection); the button stays down until you click it again, and while it is down the map pans with a right- or middle-button drag, or a drag with Space held. Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints), Track → Route / Route → Track and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
+      'EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. To select many waypoints at once click Box Select (F8) on the toolbar and drag a box around them (hold Ctrl or Shift to add to the selection); the button stays down until you click it again, and while it is down the map pans with a right- or middle-button drag, or a drag with Space held. Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints), Change Colour (tracks and routes), Track → Route / Route → Track and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
       'LABELS  View menu: turn waypoint, route and track name labels on or off separately (Ctrl+1, Ctrl+2, Ctrl+3). Ctrl+L or the Labels box in the toolbar switches them all. Labels are placed around their points so that they never overlap; where points are crowded only some are labelled, and more appear as you zoom in. Selected items are always labelled first.',
       'SYMBOLS  Each waypoint symbol name in the document gets its own colour and shape, on the map, in the list and beside the Symbol field, so waypoints with the same symbol look alike. The icon does not picture what the symbol means; the same name always gets the same icon. Waypoints with no symbol, or the symbol Waypoint, are red dots. The symbol text in the file is not changed.',
       'FOLDERS  New Folder (above the waypoint list, or Ctrl+Shift+N) adds a folder and lets you type its name. Drag waypoints onto a folder to move them in, or to the space at the bottom of the list to take them out; Ctrl/Shift-click first to drag several. Or right-click the selection > Move to Folder (Ctrl+M) to pick a folder or make a new one. Click a folder to select its waypoints, click its arrow to open or close it, double-click to rename. Right-click a folder to export just its waypoints, rename or delete it. Folders are saved in the GPX file; other programs ignore them.',
@@ -2252,7 +2501,7 @@
 
   const COMMANDS = {
     new: cmdNew, open: cmdOpen, import: cmdImport, save: () => cmdSave(false), saveas: () => cmdSave(true), export: cmdExport,
-    undo, redo, delete: cmdDelete, 'new-folder': cmdNewFolder, 'move-to-folder': cmdMoveToFolder, 'change-symbol': cmdChangeSymbol,
+    undo, redo, delete: cmdDelete, 'new-folder': cmdNewFolder, 'move-to-folder': cmdMoveToFolder, 'change-symbol': cmdChangeSymbol, 'change-color': cmdChangeColor,
     selectall: () => { state.sel = new Set(visibleList().map((o) => keyOf(state.tab, o))); state.vertex = null; refresh(); },
     'tool-select': () => setTool('select'), 'tool-box': () => setBoxMode(!boxMode), 'tool-waypoint': () => setTool('waypoint'),
     'tool-route': () => setTool('route'), 'tool-track': () => setTool('track'), 'tool-grid': () => setTool('grid'),
@@ -2375,12 +2624,13 @@
     else if (e.key === 'Backspace' && draw) { e.preventDefault(); drawUndoPoint(); }
   });
 
+  const SUPPORTED = /\.(gpx|kml|kmz|adm|usr|hwr|ht)$/i;
   document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('drop', async (e) => {
     e.preventDefault();
     if (dragWpts) return endDrag(); // a waypoint dragged out of the list
-    const paths = [...e.dataTransfer.files].map((f) => window.api.pathForFile(f)).filter((p) => /\.gpx$/i.test(p));
-    if (!paths.length) return status('Drop GPX files to import them');
+    const paths = [...e.dataTransfer.files].map((f) => window.api.pathForFile(f)).filter((p) => SUPPORTED.test(p));
+    if (!paths.length) return status('Drop GPX, KML, KMZ, ADM, USR, HWR or HT files to import them');
     receiveFiles(await window.api.readFiles(paths));
   });
 
@@ -2415,5 +2665,5 @@
   window.api.ready().then(receiveFiles);
 
   // Used by the automated smoke test.
-  window.__app = { state, run, settings, refresh, getGrid: () => grid, loadFiles, map, select, setTool, addWaypoint, finishDraw, drawAdd: (lat, lon) => drawAdd({ lat, lng: lon }) };
+  window.__app = { state, run, settings, refresh, overlays, getGrid: () => grid, loadFiles, map, select, setTool, addWaypoint, finishDraw, drawAdd: (lat, lon) => drawAdd({ lat, lng: lon }) };
 })();

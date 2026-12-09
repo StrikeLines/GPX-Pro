@@ -282,6 +282,60 @@
     return s + '</gpx>\n';
   }
 
+  // ---------------------------------------------------------------- line colours
+
+  // Garmin's 16 display colours (gpxx:DisplayColor), which BaseCamp, chartplotters and most GPX programs read.
+  const LINE_COLORS = {
+    Black: '#000000', DarkRed: '#8b0000', DarkGreen: '#006400', DarkYellow: '#9a9a00', DarkBlue: '#00008b',
+    DarkMagenta: '#8b008b', DarkCyan: '#008b8b', LightGray: '#c8c8c8', DarkGray: '#696969', Red: '#ff2020',
+    Green: '#20e020', Yellow: '#ffff00', Blue: '#2050ff', Magenta: '#ff00ff', Cyan: '#00ffff', White: '#ffffff',
+  };
+  const GPXX = 'http://www.garmin.com/xmlschemas/GpxExtensions/v3';
+  const DISPLAY_COLOR_RE = /<((?:[\w.-]+:)?)DisplayColor(?:\s[^>]*)?>\s*([^<]*?)\s*<\/\1DisplayColor>/;
+
+  /**
+   * A route's or track's line colour: a Garmin colour name ("DarkRed"), "#rrggbb" for a colour written by another
+   * program (OsmAnd, Locus, gpx_style), or '' when it has none.
+   */
+  function lineColor(o) {
+    const ext = (o && o.ext) || '';
+    if (!ext) return '';
+    const g = ext.match(DISPLAY_COLOR_RE);
+    if (g) {
+      const name = Object.keys(LINE_COLORS).find((k) => k.toLowerCase() === g[2].toLowerCase());
+      if (name) return name;
+    }
+    const x = ext.match(/<(?:[\w.-]+:)?(?:color|line_color)(?:\s[^>]*)?>\s*#?((?:[0-9a-f]{2})?[0-9a-f]{6})\s*</i);
+    return x ? '#' + x[1].slice(-6).toLowerCase() : '';
+  }
+
+  /** The CSS colour to draw a line colour with (see lineColor), or '' for none. */
+  function colorHex(c) {
+    if (!c) return '';
+    if (/^#[0-9a-f]{6}$/i.test(c)) return c;
+    return LINE_COLORS[c] || '';
+  }
+
+  /**
+   * Set (Garmin colour name) or clear ('') the line colour of a route (kind 'Route') or track (kind 'Track'),
+   * keeping every other extension it has. Colours written by other programs are replaced too.
+   */
+  function setLineColor(o, name, kind) {
+    let ext = (o.ext || '')
+      .replace(/<((?:[\w.-]+:)?)DisplayColor(?:\s[^>]*)?>[^<]*<\/\1DisplayColor>/g, '')
+      .replace(/<((?:[\w.-]+:)?)(?:color|line_color)(?:\s[^>]*)?>\s*#?[0-9a-f]{6,8}\s*<\/\1(?:color|line_color)>/gi, '')
+      .replace(/<((?:[\w.-]+:)?)(?:Route|Track)Extension(?:\s[^>]*)?>\s*<\/\1(?:Route|Track)Extension>/g, '')
+      .replace(/<((?:[\w.-]+:)?)(?:Route|Track)Extension(?:\s[^>]*)?\/>/g, '');
+    if (name) {
+      const tagName = (kind === 'Route' ? 'Route' : 'Track') + 'Extension';
+      const block = '<gpxx:' + tagName + ' xmlns:gpxx="' + GPXX + '"><gpxx:DisplayColor>' + name + '</gpxx:DisplayColor></gpxx:' + tagName + '>';
+      if (!ext || /^<extensions\b[^>]*\/>$/.test(ext)) ext = '<extensions>' + block + '</extensions>';
+      else ext = ext.replace(/^<extensions\b[^>]*>/, (m) => m + block);
+    }
+    if (/^<extensions\b[^>]*>\s*<\/extensions>$/.test(ext) || /^<extensions\b[^>]*\/>$/.test(ext)) ext = '';
+    o.ext = ext;
+  }
+
   // ---------------------------------------------------------------- geodesy
 
   // Distances, bearings and areas are computed on the WGS84 ellipsoid (Vincenty's formulae),
@@ -621,5 +675,6 @@
     simplify, numberRoutePoints, defaultPrefix,
     trackToRoute, routeToTrack, waypointsToRoute, routeToWaypoints,
     formatLat, formatLon, parseCoord,
+    LINE_COLORS, lineColor, colorHex, setLineColor,
   };
 });

@@ -492,7 +492,8 @@ app.whenReady().then(async () => {
       const c = A.map.getCenter(); r.center = [c.lat, c.lng];
       r.on = document.querySelector('#boxBtn').classList.contains('active') && document.querySelector('#map').classList.contains('boxmode') && !A.map.dragging.enabled();
       return r; })()`);
-    const lpanOk = Math.abs(lpan.dx - 50) <= 3 && Math.abs(lpan.dy - 40) <= 3 && !lpan.box && lpan.on;
+    // inertia may carry the map a little further in the drag direction when the events arrive late
+    const lpanOk = lpan.dx >= 47 && lpan.dx <= 70 && lpan.dy >= 37 && lpan.dy <= 56 && !lpan.box && lpan.on;
     console.log('  ' + (lpanOk ? 'ok   ' : 'FAIL ') + 'a left-drag pans the map by default; the Box Select button turns box mode on' + (lpanOk ? '' : ' (' + JSON.stringify(lpan) + ')'));
     failed = failed || !lpanOk;
 
@@ -556,6 +557,150 @@ app.whenReady().then(async () => {
     failed = failed || !off;
     console.log('  ' + (symOk ? 'ok   ' : 'FAIL ') + 'right-click > Change Symbol sets the symbol of every selected waypoint, Ctrl+Z restores' + (symOk ? '' : ' (' + JSON.stringify(cs) + ')'));
     failed = failed || !symOk;
+    // line colour: the swatches in a track's panel set it (map and list follow), Change Colour sets several, Ctrl+Z undoes
+    const lc = await win.webContents.executeJavaScript(`(async () => {
+      const A = window.__app, S = A.state, sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      if (!S.tracks.length) return { none: true };
+      const t = S.tracks[0];
+      A.select('t:' + t.id); await sleep(50);
+      const sw = document.querySelector('#props .swatch[data-color="Red"]');
+      if (!sw) return { noSwatch: true };
+      sw.click(); await sleep(50);
+      const set = GPX.lineColor(t), on = !!document.querySelector('#props .swatch.on[data-color="Red"]');
+      const gpx = GPX.serialize({ waypoints: [], routes: [], tracks: [t] });
+      S.tab = 't'; A.refresh(); await sleep(50);
+      const row = document.querySelector('#list .row[data-key="t:' + t.id + '"] .lc');
+      const rowColor = row ? getComputedStyle(row).backgroundColor : '';
+      A.run('undo'); await sleep(50);
+      const undone = GPX.lineColor(S.tracks[0]);
+      // several at once: every track and route
+      S.sel.clear(); S.tracks.forEach((x) => S.sel.add('t:' + x.id)); S.routes.forEach((x) => S.sel.add('r:' + x.id)); A.refresh();
+      A.run('change-color'); await sleep(50);
+      const m = document.querySelector('#modal-box .swatch[data-color="DarkGreen"]');
+      if (!m) return { noModal: true };
+      m.click(); await sleep(50);
+      const all = [...S.tracks, ...S.routes].every((x) => GPX.lineColor(x) === 'DarkGreen');
+      const closed = document.querySelector('#modal').classList.contains('hidden');
+      A.run('undo'); await sleep(50);
+      const back = [...S.tracks, ...S.routes].every((x) => GPX.lineColor(x) === '');
+      S.tab = 'w'; S.sel.clear(); A.refresh();
+      return { set, on, garmin: gpx.includes('<gpxx:DisplayColor>Red</gpxx:DisplayColor>'), rowColor, undone, all, closed, back, n: S.tracks.length + S.routes.length };
+    })()`);
+    const lcOk = lc.none || (lc.set === 'Red' && lc.on && lc.garmin && lc.rowColor === 'rgb(255, 32, 32)' && lc.undone === '' && lc.all && lc.closed && lc.back);
+    console.log('  ' + (lcOk ? 'ok   ' : 'FAIL ') + 'track colour swatch sets a Garmin DisplayColor (list follows), Change Colour sets ' + (lc.n || 0) + ' lines, Ctrl+Z restores' + (lcOk ? '' : ' (' + JSON.stringify(lc) + ')'));
+    failed = failed || !lcOk;
+    // third-party formats through the real file path: main reads (KMZ unzipped, HWR as bytes), the page decodes
+    const zip = require(path.join(__dirname, '..', 'src', 'zip.js'));
+    const kmzPath = path.join(outDir, 'spots.kmz'), hwrPath = path.join(outDir, 'data.hwr');
+    fs.writeFileSync(kmzPath, zip.zipOne('doc.kml', '<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>' +
+      '<Folder><name>KML Spots</name><Placemark><name>K1</name><Point><coordinates>-86.5,30.1</coordinates></Point></Placemark>' +
+      '<Placemark><name>K2</name><Point><coordinates>-86.6,30.2</coordinates></Point></Placemark></Folder>' +
+      '<Placemark><name>KPath</name><LineString><coordinates>-86.5,30.1 -86.6,30.2</coordinates></LineString></Placemark></Document></kml>'));
+    const hb = Buffer.alloc(36);
+    hb.writeUInt32BE(0x02020024, 0); hb[8] = 1; hb[9] = 3; hb.writeUInt16BE(2500, 10);
+    hb.writeInt32BE(Math.round(-86.5 / 180 * 20038297), 16);
+    hb.writeInt32BE(Math.round(6378388 * Math.log(Math.tan(Math.PI / 4 + Math.atan(0.9966349016452 ** 2 * Math.tan(30.1 * Math.PI / 180)) / 2))), 20);
+    hb.write('HB SPOT', 24, 'latin1');
+    fs.writeFileSync(hwrPath, hb);
+    const imp = await win.webContents.executeJavaScript(`(async () => {
+      const A = window.__app, S = A.state, n0 = S.waypoints.length, t0 = S.tracks.length;
+      const files = await window.api.readFiles(${JSON.stringify([kmzPath, hwrPath])});
+      await A.loadFiles(files, false);
+      const by = (n) => S.waypoints.find((w) => w.name === n) || {};
+      return { added: S.waypoints.length - n0, tracks: S.tracks.length - t0, k1: by('K1').folder, hb: [by('HB SPOT').lat, by('HB SPOT').sym, by('HB SPOT').ext],
+        folders: S.folders.map((f) => f.name), msg: document.querySelector('#st-msg').textContent, dataType: Object.prototype.toString.call(files[1].data) };
+    })()`);
+    const impOk = imp.added === 3 && imp.tracks === 1 && imp.k1 === 'KML Spots' && imp.folders.includes('KML Spots') &&
+      Math.abs(imp.hb[0] - 30.1) < 1e-5 && imp.hb[1] === 'Fish' && /Depth>25</.test(imp.hb[2]) && imp.dataType === '[object Uint8Array]';
+    console.log('  ' + (impOk ? 'ok   ' : 'FAIL ') + 'importing a KMZ and a Humminbird HWR adds their waypoints, folder and path' + (impOk ? '' : ' (' + JSON.stringify(imp) + ')'));
+    failed = failed || !impOk;
+
+    // KMZ export: the page's KML is zipped by the main process
+    const kmzOut = path.join(outDir, 'export-test.kmz');
+    fs.rmSync(kmzOut, { force: true });
+    const wr = await win.webContents.executeJavaScript(`window.api.writeFile(${JSON.stringify(kmzOut)},
+      Formats.writeKml({ waypoints: window.__app.state.waypoints, routes: [], tracks: [] }, { name: 't' }), 'kmz')`);
+    let kml = '';
+    try { kml = zip.kmlFromKmz(fs.readFileSync(kmzOut)); } catch (e) { kml = 'ERR ' + e.message; }
+    const expOk = wr.ok && /<name>KML Spots<\/name>/.test(kml) && /<name>HB SPOT<\/name>/.test(kml);
+    console.log('  ' + (expOk ? 'ok   ' : 'FAIL ') + 'exporting KMZ writes a zip with doc.kml holding the waypoints and folders' + (expOk ? '' : ' (' + kml.slice(0, 200) + ')'));
+    failed = failed || !expOk;
+
+    // opening (not importing) a non-GPX file: Save must offer a new .gpx, not overwrite the KMZ
+    const op = await win.webContents.executeJavaScript(`(async () => {
+      const A = window.__app, S = A.state;
+      S.dirty = false;
+      await A.loadFiles(await window.api.readFiles(${JSON.stringify([kmzPath])}), true);
+      return { file: S.file, saveName: S.saveName, n: S.waypoints.length };
+    })()`);
+    await sleep(100);
+    const opOk = op.file === null && op.saveName === 'spots.gpx' && op.n === 2 && /^spots\.gpx - GPX Pro$/.test(win.getTitle());
+    console.log('  ' + (opOk ? 'ok   ' : 'FAIL ') + 'a KMZ opened as the document is saved as a new spots.gpx' + (opOk ? '' : ' (' + JSON.stringify(op) + ' ' + win.getTitle() + ')'));
+    failed = failed || !opOk;
+    // image overlays: a tiled super-overlay KMZ (two levels) and a rotated image next to a plain KML
+    const zlib = require('zlib');
+    const png = (w, hgt, rgba) => {
+      const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(w).fill(Buffer.from(rgba)))]);
+      const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]);
+        const crc = Buffer.alloc(4); crc.writeUInt32BE(zip.crc32(td)); return Buffer.concat([len, td, crc]); };
+      const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(hgt, 4); ihdr[8] = 8; ihdr[9] = 6;
+      return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr),
+        chunk('IDAT', zlib.deflateSync(Buffer.concat(Array(hgt).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const B = (n, s2, e, w) => '<north>' + n + '</north><south>' + s2 + '</south><east>' + e + '</east><west>' + w + '</west>';
+    const reg = (b, min, max) => '<Region><LatLonAltBox>' + b + '</LatLonAltBox><Lod><minLodPixels>' + min + '</minLodPixels><maxLodPixels>' + max + '</maxLodPixels></Lod></Region>';
+    const go = (href, b, order) => '<GroundOverlay><drawOrder>' + order + '</drawOrder><Icon><href>' + href + '</href></Icon><LatLonBox>' + b + '</LatLonBox></GroundOverlay>';
+    const top = B(30.2, 30.0, -86.2, -86.4);
+    let pk = '<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Test mosaic</name><Folder>' + reg(top, 64, 900) + go('t/L1.png', top, 1);
+    const tiles = [{ name: 't/L1.png', data: png(64, 64, [255, 0, 0, 255]) }];
+    for (const [i, [n, s2]] of [[30.2, 30.1], [30.1, 30.0]].entries()) {
+      for (const [j, [e, w]] of [[-86.3, -86.4], [-86.2, -86.3]].entries()) {
+        pk += '<Folder>' + reg(B(n, s2, e, w), 256, -1) + go('t/L2_' + i + j + '.png', B(n, s2, e, w), 2) + '</Folder>';
+        tiles.push({ name: 't/L2_' + i + j + '.png', data: png(64, 64, [0, 200, 0, 255]) });
+      }
+    }
+    pk += '</Folder></Document></kml>';
+    const ovKmz = path.join(outDir, 'mosaic.kmz');
+    fs.writeFileSync(ovKmz, zip.zipMany([{ name: 'doc.kml', data: pk }, ...tiles]));
+    const ovDir = path.join(outDir, 'plainkml');
+    fs.mkdirSync(path.join(ovDir, 'img'), { recursive: true });
+    fs.writeFileSync(path.join(ovDir, 'img', 'side scan.png'), png(40, 20, [0, 0, 255, 255]));
+    fs.writeFileSync(path.join(ovDir, 'image.kml'), '<kml xmlns="http://www.opengis.net/kml/2.2"><GroundOverlay><name>Rotated</name>' +
+      '<Icon><href>img/side%20scan.png</href></Icon><LatLonBox>' + B(30.15, 30.05, -86.25, -86.35) + '<rotation>30</rotation></LatLonBox></GroundOverlay></kml>');
+    const ov = await win.webContents.executeJavaScript(`(async () => {
+      const A = window.__app, S = A.state, sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      const before = { n: S.waypoints.length, file: S.file, title: document.title };
+      await A.loadFiles(await window.api.readFiles(${JSON.stringify([ovKmz])}), true);
+      await sleep(1200);
+      const imgs = () => [...document.querySelectorAll('.leaflet-pane img.ov-img')].map((i) => ({ src: decodeURIComponent(i.src).split('/').pop(), w: i.naturalWidth, ok: i.src.startsWith('gpxpro-ov://') }));
+      const r = { kept: S.waypoints.length === before.n && S.file === before.file && document.title === before.title, tab: S.tab,
+        count: document.querySelector('#cnt-o').textContent, rows: document.querySelectorAll('#list .orow').length, far: imgs() };
+      A.map.setView([30.15, -86.35], A.map.getZoom() + 3, { animate: false });
+      await sleep(3000);
+      r.near = imgs();
+      // opacity from the panel, then a plain KML with its image beside it (a rotated one)
+      const range = document.querySelector('#props input[type=range]');
+      range.value = '40'; range.dispatchEvent(new Event('input'));
+      r.opacity = A.map.getPane('ov' + A.overlays.list()[0].id).style.opacity;
+      await A.loadFiles(await window.api.readFiles(${JSON.stringify([path.join(ovDir, 'image.kml')])}), false);
+      await sleep(1200);
+      const q = [...document.querySelectorAll('.leaflet-pane img.ov-img')].find((i) => /side/.test(decodeURIComponent(i.src)));
+      r.quad = q ? { w: q.naturalWidth, m: /matrix3d/.test(q.style.transform) } : null;
+      r.n2 = A.overlays.list().length;
+      // Remove from the panel
+      document.querySelector('#list .orow').click(); await sleep(50);
+      [...document.querySelectorAll('#props button')].find((b) => b.textContent === 'Remove').click(); await sleep(100);
+      r.afterRemove = A.overlays.list().length + '/' + document.querySelector('#cnt-o').textContent;
+      return r;
+    })()`);
+    const far = ov.far || [], near = ov.near || [];
+    const ovOk = ov.kept && ov.tab === 'o' && ov.count === '1' && ov.rows === 1 &&
+      far.some((i) => i.src === 'L1.png') && far.every((i) => i.w === 64 && i.ok) &&
+      near.length >= 1 && near.every((i) => /^L2_/.test(i.src) && i.w === 64) && near.some((i) => i.src === 'L2_00.png') &&
+      ov.opacity === '0.4' && ov.quad && ov.quad.w === 40 && ov.quad.m && ov.n2 === 2 && ov.afterRemove === '1/1';
+    console.log('  ' + (ovOk ? 'ok   ' : 'FAIL ') + 'image overlays: a tiled KMZ shows its coarse tile, then the fine tiles when zoomed in; opacity, a rotated image beside a KML, Remove; the document is untouched' +
+      (ovOk ? '' : ' (' + JSON.stringify(ov) + ')'));
+    failed = failed || !ovOk;
     fs.writeFileSync(path.join(outDir, 'smoke.png'), (await win.webContents.capturePage()).toPNG());
   } catch (e) {
     console.log('  FAIL exception: ' + e.message);

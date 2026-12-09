@@ -2,7 +2,8 @@
 ; Usage:
 ;   makensis -DSRCDIR=<packaged app folder> -DOUTFILE=<setup.exe path> -DVERSION=<x.y.z> installer.nsi
 ; Installs for the current user only (no administrator rights needed), adds Start menu and
-; optional desktop shortcuts, registers the program for .gpx files, and adds an uninstaller.
+;   optional desktop shortcuts, registers the program for .gpx files and for the chartplotter formats it
+; imports (.adm, .usr, .hwr, .ht, .kmz; not .kml, which stays with Google Earth), and adds an uninstaller.
 
 Unicode true
 !include "MUI2.nsh"
@@ -41,6 +42,31 @@ VIAddVersionKey "LegalCopyright" "StrikeLines"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+; A file type GPX Pro can open: its own ProgID (GPXPro.<ext>) with a readable name, and an entry under
+; "Open with" for the extension. Making it the default is a separate, optional section (SetDefault).
+!macro RegisterType EXT DESC
+  WriteRegStr HKCU "Software\Classes\GPXPro.${EXT}" "" "${DESC}"
+  WriteRegStr HKCU "Software\Classes\GPXPro.${EXT}\DefaultIcon" "" "$INSTDIR\${EXE},0"
+  WriteRegStr HKCU "Software\Classes\GPXPro.${EXT}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+  WriteRegStr HKCU "Software\Classes\Applications\${EXE}\SupportedTypes" ".${EXT}" ""
+  WriteRegStr HKCU "Software\Classes\.${EXT}\OpenWithProgids" "GPXPro.${EXT}" ""
+!macroend
+
+!macro SetDefault EXT
+  WriteRegStr HKCU "Software\Classes\.${EXT}" "" "GPXPro.${EXT}"
+!macroend
+
+; Give the extension back only if it still points at this program.
+!macro UnregisterType EXT
+  ReadRegStr $0 HKCU "Software\Classes\.${EXT}" ""
+  StrCmp $0 "GPXPro.${EXT}" 0 +2
+    DeleteRegValue HKCU "Software\Classes\.${EXT}" ""
+  DeleteRegValue HKCU "Software\Classes\.${EXT}\OpenWithProgids" "GPXPro.${EXT}"
+  DeleteRegKey /ifempty HKCU "Software\Classes\.${EXT}\OpenWithProgids"
+  DeleteRegKey /ifempty HKCU "Software\Classes\.${EXT}"
+  DeleteRegKey HKCU "Software\Classes\GPXPro.${EXT}"
+!macroend
 
 !macro RefreshShell
   ; SHCNE_ASSOCCHANGED: tell Explorer that file associations changed
@@ -90,11 +116,25 @@ Section "${APP} (required)" SecMain
   WriteRegStr HKCU "Software\Classes\Applications\${EXE}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
   WriteRegStr HKCU "Software\Classes\Applications\${EXE}\SupportedTypes" ".gpx" ""
   WriteRegStr HKCU "Software\Classes\.gpx\OpenWithProgids" "${PROGID}" ""
+  !insertmacro RegisterType adm "Garmin ADM User Data"
+  !insertmacro RegisterType usr "Lowrance USR User Data"
+  !insertmacro RegisterType hwr "Humminbird Waypoints"
+  !insertmacro RegisterType ht  "Humminbird Track"
+  !insertmacro RegisterType kmz "Google Earth KMZ"
   !insertmacro RefreshShell
 SectionEnd
 
 Section "Open .gpx files with ${APP}" SecAssoc
   WriteRegStr HKCU "Software\Classes\.gpx" "" "${PROGID}"
+  !insertmacro RefreshShell
+SectionEnd
+
+Section "Open .adm, .usr, .hwr, .ht and .kmz files with ${APP}" SecAssocOther
+  !insertmacro SetDefault adm
+  !insertmacro SetDefault usr
+  !insertmacro SetDefault hwr
+  !insertmacro SetDefault ht
+  !insertmacro SetDefault kmz
   !insertmacro RefreshShell
 SectionEnd
 
@@ -105,6 +145,7 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "The program files, a Start menu shortcut and an uninstaller."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAssoc} "Double-clicking a .gpx file opens it in ${APP}."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecAssocOther} "Double-clicking a Garmin .adm, Lowrance .usr, Humminbird .hwr / .ht or Google Earth .kmz file opens it in ${APP}. (.kml files are left as they are.)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Adds a shortcut to the desktop."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -118,6 +159,11 @@ Section "Uninstall"
     DeleteRegValue HKCU "Software\Classes\.gpx" ""
   DeleteRegValue HKCU "Software\Classes\.gpx\OpenWithProgids" "${PROGID}"
   DeleteRegKey HKCU "Software\Classes\${PROGID}"
+  !insertmacro UnregisterType adm
+  !insertmacro UnregisterType usr
+  !insertmacro UnregisterType hwr
+  !insertmacro UnregisterType ht
+  !insertmacro UnregisterType kmz
   DeleteRegKey HKCU "Software\Classes\Applications\${EXE}"
   DeleteRegKey HKCU "${UNINST}"
   DeleteRegKey HKCU "${REGKEY}"

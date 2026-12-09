@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: http: gpxpro-ov:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>GPX Pro</title>
   <link rel="stylesheet" href="../node_modules/leaflet/dist/leaflet.css">
   <link rel="stylesheet" href="styles.css">
@@ -44,6 +44,7 @@
         <button data-tab="w">Waypoints <span id="cnt-w">0</span></button>
         <button data-tab="r">Routes <span id="cnt-r">0</span></button>
         <button data-tab="t">Tracks <span id="cnt-t">0</span></button>
+        <button data-tab="o" title="Image overlays from KML / KMZ files (view only, not saved in the GPX)">Overlays <span id="cnt-o">0</span></button>
       </div>
       <input id="filter" type="search" placeholder="Filter by name…">
       <div id="listbar">
@@ -90,6 +91,8 @@
 
   <script src="../node_modules/leaflet/dist/leaflet.js"></script>
   <script src="gpx.js"></script>
+  <script src="formats.js"></script>
+  <script src="overlays.js"></script>
   <script src="labels.js"></script>
   <script src="symbols.js"></script>
   <script src="app.js"></script>
