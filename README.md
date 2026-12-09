@@ -1,74 +1,51 @@
 # GPX Pro
 
-GPX waypoint, route and track editor for Windows.
+**Fast waypoint management for marine GPS users.** GPX Pro is a free Windows program for opening, cleaning up and organizing big waypoint lists from Garmin, Lowrance, Simrad and Humminbird units. It shows them on NOAA nautical charts or satellite imagery.
 
-Called GPX Workbench before version 1.5.0. GPX Pro takes over its settings on first start, and the
-GPX Pro installer removes an installed GPX Workbench.
+**[Download the latest version](https://github.com/StrikeLines/GPX-Pro/releases/latest)**: get `GPX-Pro-Setup-<version>.exe` (installer) or the portable `.zip`.
 
-## Run
-Unzip anywhere and start `GPX Pro.exe`. No installer is needed.
-GPX files can be passed on the command line (or dragged onto the exe or the window):
+![Every Florida public reef, 2,872 waypoints, on the NOAA chart](docs/screenshots/overview.png)
 
-    "GPX Pro.exe" C:\data\spots.gpx C:\data\routes.gpx
+## Built for big lists
 
-## What it does
-- Create waypoints, routes and tracks from the New menu (F2 / F3 / F4). Click an item on the map, its
-  label or its row in the list to select it and edit it in the side panel.
-- Box Select (toolbar button or F8) turns left-drag into a selection box: drag around waypoints to select
-  them (Ctrl/Shift adds). Click it again to go back to dragging to pan.
-- Image overlays: KML / KMZ ground overlays show under your waypoints, on the Overlays tab. A single image
-  (DeepView and other side-scan exports) or a tiled super-overlay mosaic (Global Mapper, GDAL, SonarTRX and
-  others: Regions with level-of-detail limits, nested folders or NetworkLinks) is supported, as are rotated
-  images and gx:LatLonQuad. Only the tiles the view needs are read from the KMZ, so mosaics of hundreds of MB
-  open at once. Show / hide, opacity, stacking order, zoom to and remove; overlays are view only and are not
-  saved in the GPX. A KML / KMZ holding only overlays does not replace the open document.
-- Tracks and routes can have their own line colour: pick one of Garmin's 16 display colours in the panel, or
-  right-click several and choose Change Colour. It is saved as a Garmin DisplayColor, which BaseCamp and
-  chartplotters show, read from KML styles on import and written to KML / KMZ exports.
-- Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints at once), Change Colour (tracks and routes), Track -> Route /
-  Route -> Track and Delete. Copy puts it on the clipboard as GPX, so it pastes
-  into other programs; Ctrl+V on the map pastes GPX (copied here or elsewhere) in as new items.
-- Open one file as the document, or import (merge) any number of files: GPX 1.0/1.1, Google Earth KML / KMZ,
-  Garmin chartplotter ADM, Lowrance / Simrad USR (versions 2-6) and Humminbird HWR / HT. Waypoints, routes and
-  tracks are read, with depths where the format has them. KML folders become waypoint folders.
-- Export everything, or only the selection, choosing waypoints, routes and/or tracks, as GPX 1.1, KML or KMZ.
-- Convert track -> route (unique route-point names, symbols, optional thinning to a maximum point count)
-  and route -> track (Convert menu or right-click). Also waypoints -> route, route points -> waypoints, reverse, simplify, join segments.
-- Survey Grid (Tools menu, F5): click a base point, enter the point spacing and the grid width and height in points,
-  then rotate the preview clockwise or counterclockwise (buttons, `[` / `]` keys, typed heading, or drag the
-  blue dot) and create the points as waypoints. Trace them with New > Route or Track: clicks snap to waypoints.
-- Measure Line (F6) and Measure Area (F7): draw and edit lines and polygons with a live readout of length, or
-  area and perimeter, in nautical miles / metres / feet and acres / m2 / ft2 / hectares / sq nm. Lines are
-  saved as tracks; polygons as closed tracks with `<type>Polygon</type>`, which reload as polygons.
-  All distances, bearings and areas are computed on the WGS84 ellipsoid.
-- Name labels for waypoints, routes and tracks can be switched on and off separately in the View menu
-  (Ctrl+1 / Ctrl+2 / Ctrl+3), or all together with Ctrl+L or the toolbar Labels box.
-  Labels are decluttered: each is placed beside its point where it overlaps no other label or point, so
-  zoomed out only some are shown and more appear as you zoom in. Selected items are labelled first.
-- Waypoint folders: New Folder above the list (Ctrl+Shift+N) adds one and selects its name for typing. Drag
-  waypoints (or a Ctrl/Shift-click selection) onto a folder, or right-click > Move to Folder (Ctrl+M) to pick
-  or create one. Right-click a folder to export only its waypoints, rename or delete it. Folders are stored in
-  the GPX file as GPX Pro extensions (`<gpxpro:folder>`), which other programs ignore.
-- Sort the waypoint list by name, symbol, time, elevation, latitude or longitude, or drag waypoints to
-  reorder them in Manual order (the order they are saved in).
-- Waypoint symbols: each symbol name in the document gets its own colour and shape (8 colours x 5 shapes),
-  on the map, in the list and in the properties panel. The icon is picked from a hash of the name, so the
-  same name always gets the same icon; it does not picture what the symbol means. No symbol, or `Waypoint`,
-  is a red dot. The `<sym>` text is written back unchanged.
-- Base maps: NOAA nautical chart (the default), satellite imagery, NOAA ENC, Esri ocean and street maps, and
-  your own XYZ/WMS layers (View > Add Custom Map Layer). Maps need an internet connection.
+- **Fast:** tens of thousands of waypoints open in seconds. A 50,000-waypoint file opens in about 2 seconds, and the map stays smooth while you pan and zoom.
+- **Readable:** name labels never pile up. More names appear as you zoom in.
+- **Organized:** folders, sorting (name, symbol, time, depth, position) and a quick filter by name.
+- **Box Select:** select a whole area of spots at once, then move them to a folder, change their symbol, export them or delete them in one step.
 
-## Install (optional)
-`GPX-Pro-Setup-<version>.exe` installs the program for the current Windows user, adds Start menu and
-desktop shortcuts, and registers it to open `.gpx` files. Uninstall from Windows Settings > Apps.
+![Box Select a reef area, then right-click for Change Symbol, Move to Folder and more](docs/screenshots/select.png)
 
-## Develop
-    npm install
-    npm start                 # run from source
-    npm test                  # GPX engine tests
-    node build.js [out-dir]   # build the Windows package
-    makensis -DSRCDIR=<package folder> -DOUTFILE=<setup.exe> -DVERSION=<x.y.z> installer/installer.nsi
-                              # build the installer (needs NSIS 3)
+## Reads your chartplotter's files
 
-The app source is in `resources/app` inside the package: `src/gpx.js` (GPX engine), `src/app.js` (UI),
-`main.js` (window, menus, file access).
+Open or drag in files straight from your unit's card:
+
+| Brand | Files |
+|---|---|
+| Garmin | `.adm` (chartplotter user data), `.gpx` |
+| Lowrance / Simrad / B&G | `.usr` |
+| Humminbird | `.hwr`, `.ht` |
+| Google Earth | `.kml`, `.kmz` |
+
+GPX Pro reads waypoints, routes and tracks, keeping depths and symbols. It saves standard GPX that every chartplotter and mapping program reads, and can export KML or KMZ for Google Earth.
+
+## Edit with the chart under you
+
+![Edit a waypoint's name, position, symbol and notes in the side panel](docs/screenshots/edit.png)
+
+- **Editing:** click any waypoint to change its name, position, symbol, folder or notes. Undo and redo cover everything.
+- **Map choices:** NOAA nautical chart, satellite imagery, NOAA ENC and ocean maps, or add your own map layers.
+- **Routes and tracks:** build routes from waypoints, convert tracks to routes and back, simplify, reverse and join them.
+- **Line colours:** give tracks and routes Garmin's display colours, which show the same on your chartplotter.
+- **Measuring and grids:** measure distances and areas, and lay out survey grids of waypoints.
+- **Side-scan overlays:** view side-scan pictures and large tiled mosaics saved as KML / KMZ right under your spots.
+- **Sharing:** copy and paste spots between files and other programs.
+
+## Install
+
+1. Download `GPX-Pro-Setup-<version>.exe` from the **[latest release](https://github.com/StrikeLines/GPX-Pro/releases/latest)**.
+2. Run it. It needs no administrator rights, and installing a new version over an old one upgrades it.
+3. Windows SmartScreen may warn because the file isn't code-signed. Choose **More info**, then **Run anyway**.
+
+The installer can set GPX Pro to open `.gpx`, `.adm`, `.usr`, `.hwr`, `.ht` and `.kmz` files when you double-click them. To use it without installing, unzip the portable `.zip` anywhere and run `GPX Pro.exe`.
+
+The base maps need an internet connection.
