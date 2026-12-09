@@ -14,7 +14,9 @@ GPX files can be passed on the command line (or dragged onto the exe or the wind
 ## What it does
 - Create waypoints, routes and tracks from the New menu (F2 / F3 / F4). Click an item on the map, its
   label or its row in the list to select it and edit it in the side panel.
-- Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Track -> Route /
+- Box Select (toolbar button or F8) turns left-drag into a selection box: drag around waypoints to select
+  them (Ctrl/Shift adds). Click it again to go back to dragging to pan.
+- Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints at once), Track -> Route /
   Route -> Track and Delete. Copy puts it on the clipboard as GPX, so it pastes
   into other programs; Ctrl+V on the map pastes GPX (copied here or elsewhere) in as new items.
 - Open one GPX file as the document, or import (merge) any number of GPX 1.0/1.1 files.

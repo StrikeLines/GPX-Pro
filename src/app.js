@@ -650,6 +650,7 @@
       ['Edit', 'Enter', focusProps],
       ['Zoom To', '', () => zoomTo(selected())],
       selected('w').length ? ['Move to Folder…', 'Ctrl+M', cmdMoveToFolder] : null,
+      selected('w').length > 1 ? ['Change Symbol…', '', cmdChangeSymbol] : null,
       selected('t').length ? ['Track → Route…', '', cmdTrackToRoute] : null,
       selected('r').length ? ['Route → Track', '', cmdRouteToTrack] : null,
       ['Delete', 'Del', cmdDelete, 'danger'],
@@ -1046,6 +1047,57 @@
     moveToFolder(ws, name);
   }
 
+  /** Asks for a symbol: one already used in the document, or any name typed. Resolves to the name or null. */
+  function pickSymbol(n, current) {
+    return new Promise((resolve) => {
+      const box = $('#modal-box');
+      box.textContent = '';
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey, true);
+        $('#modal').classList.add('hidden');
+        modalOpen = false;
+        resolve(v);
+      };
+      const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); } };
+      const counts = new Map();
+      for (const w of state.waypoints) { const s = (w.sym || '').trim(); counts.set(s, (counts.get(s) || 0) + 1); }
+      const used = [...counts.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+      const opt = (s) => h('button', { class: 'fpick', onclick: () => finish(s) }, symIcon(s), h('span', {}, s),
+        h('span', { class: 'ctx-hint' }, String(counts.get(s))));
+      const icon = symIcon(current);
+      const inp = h('input', { type: 'text', list: 'symbols', placeholder: 'Symbol name', spellcheck: 'false' });
+      inp.value = current || '';
+      inp.addEventListener('input', () => setSymIcon(icon, inp.value));
+      const apply = () => finish(inp.value.trim());
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); apply(); } });
+      box.append(h('h2', {}, 'Change symbol'),
+        h('p', {}, 'Set the symbol of ' + plural(n, 'waypoint') + (used.length ? '. Pick one used in this file, or type a name:' : '. Type a name:')),
+        used.length ? h('div', { class: 'fpicklist' }, used.map(opt)) : null,
+        h('div', { class: 'fnew symfield' }, icon, inp, h('button', { onclick: apply }, 'Apply')),
+        h('div', { class: 'actions' }, h('button', { onclick: () => finish(null) }, 'Cancel')));
+      document.addEventListener('keydown', onKey, true);
+      modalOpen = true;
+      $('#modal').classList.remove('hidden');
+      inp.focus();
+      inp.select();
+    });
+  }
+
+  async function cmdChangeSymbol() {
+    const ws = selected('w').map((f) => f.obj);
+    if (!ws.length) return status('Select the waypoints first');
+    const same = ws.every((w) => (w.sym || '') === (ws[0].sym || ''));
+    const sym = await pickSymbol(ws.length, same ? ws[0].sym : '');
+    if (sym === null) return;
+    checkpoint();
+    for (const w of ws) w.sym = sym;
+    refresh();
+    status('Set the symbol of ' + plural(ws.length, 'waypoint') + ' to ' + (sym ? '"' + sym + '"' : 'none') + ' (Ctrl+Z to undo)');
+  }
+
   // Drag and drop in the waypoint list: drag a waypoint (or the selection it belongs to) onto a folder to
   // move it there, onto the space at the bottom to take it out of its folder, or between waypoints to
   // reorder them (in manual order; sorted, a drop on a waypoint moves into that waypoint's folder).
@@ -1348,6 +1400,7 @@
     document.querySelectorAll('#toolbar [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
     $('#map').classList.toggle('drawing', tool !== 'select');
     if (tool === 'select') map.doubleClickZoom.enable(); else map.doubleClickZoom.disable();
+    if (tool !== 'select') setBoxMode(false); // Box Select belongs to the Select tool
     const dt = DRAW_TOOLS[tool];
     if (dt) {
       const color = COLORS[dt === 'l' ? 't' : dt];
@@ -1517,6 +1570,124 @@
     state.vertex = null;
     refresh();
     return w;
+  }
+
+  // ------------------------------------------------------------------ box select and panning
+  // A left-drag pans the map, as usual. Box Select (a toolbar button that stays down until clicked again)
+  // turns a left-drag into a box that selects the waypoints inside it (Ctrl/Shift adds to the selection).
+  // While it is on, the map still pans with a right- or middle-button drag, or a left-drag with Space held.
+  const mapEl = $('#map');
+  let boxMode = false, spaceDown = false, boxDrag = null, panDrag = null, eatClick = false, eatMenu = false;
+
+  function setBoxMode(on) {
+    on = !!on;
+    if (on && state.tool !== 'select') setTool('select');
+    if (on === boxMode) return;
+    boxMode = on;
+    $('#boxBtn').classList.toggle('active', on);
+    mapEl.classList.toggle('boxmode', on);
+    if (on) map.dragging.disable(); else map.dragging.enable();
+    status(on ? 'Box Select: drag a box around waypoints to select them (Ctrl/Shift adds). Click Box Select again to pan with the mouse.'
+      : 'Box Select off: drag to pan the map');
+  }
+  const onMapSurface = (t) => mapEl.contains(t) &&
+    !t.closest('.leaflet-marker-pane, .leaflet-tooltip-pane, .leaflet-popup-pane, .leaflet-control-container');
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Space' || inTextField() || modalOpen) return;
+    if (!spaceDown) { spaceDown = true; mapEl.classList.add('panready'); }
+    if (mapEl.matches(':hover')) e.preventDefault(); // no button "click" by Space while panning
+  });
+  window.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; mapEl.classList.remove('panready'); } });
+  window.addEventListener('blur', () => { spaceDown = false; mapEl.classList.remove('panready'); });
+
+  mapEl.addEventListener('mousedown', (e) => {
+    if (boxDrag || panDrag || !onMapSurface(e.target)) return;
+    const pan = e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown);
+    if (pan) {
+      if (e.button === 0 && !boxMode) return; // Leaflet's own drag does it
+      panDrag = { x: e.clientX, y: e.clientY, moved: false, button: e.button };
+      if (e.button !== 2) e.preventDefault(); // middle: no autoscroll; left: no text selection
+      e.stopPropagation();
+      return;
+    }
+    if (e.button !== 0 || !boxMode || state.tool !== 'select') return;
+    const p = map.mouseEventToContainerPoint(e);
+    boxDrag = { start: p, end: p, el: null, add: e.ctrlKey || e.shiftKey };
+    e.preventDefault(); // no text selection while dragging
+  }, true);
+
+  window.addEventListener('mousemove', (e) => {
+    if (panDrag) {
+      const dx = e.clientX - panDrag.x, dy = e.clientY - panDrag.y;
+      if (!panDrag.moved) {
+        if (Math.abs(dx) + Math.abs(dy) < 4) return;
+        panDrag.moved = true;
+        map._stop(); map.fire('movestart');
+        mapEl.classList.add('panning');
+        closeCtxMenu();
+      }
+      panDrag.x = e.clientX; panDrag.y = e.clientY;
+      map._rawPanBy(L.point(-dx, -dy)); // as Leaflet's own drag does: tiles follow on 'move', the rest on 'moveend'
+      map.fire('move');
+      return;
+    }
+    if (!boxDrag) return;
+    boxDrag.end = map.mouseEventToContainerPoint(e);
+    const a = boxDrag.start, b = boxDrag.end;
+    if (!boxDrag.el) {
+      if (a.distanceTo(b) < 4) return; // still a click
+      boxDrag.el = h('div', { class: 'selbox' });
+      mapEl.append(boxDrag.el);
+      closeCtxMenu();
+    }
+    Object.assign(boxDrag.el.style, { left: Math.min(a.x, b.x) + 'px', top: Math.min(a.y, b.y) + 'px',
+      width: Math.abs(a.x - b.x) + 'px', height: Math.abs(a.y - b.y) + 'px' });
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (panDrag && e.button === panDrag.button) {
+      if (panDrag.moved) {
+        mapEl.classList.remove('panning');
+        map.fire('moveend');
+        if (panDrag.button === 2) eatMenu = true; else eatClick = true;
+        setTimeout(() => { eatClick = eatMenu = false; }, 0);
+      }
+      panDrag = null;
+      return;
+    }
+    if (!boxDrag || e.button !== 0) return;
+    const bd = boxDrag;
+    boxDrag = null;
+    if (!bd.el) return; // a plain click; the map's click handler deals with it
+    bd.el.remove();
+    eatClick = true; // the click that ends the drag must not clear the selection
+    setTimeout(() => { eatClick = false; }, 0);
+    boxSelect(L.bounds(bd.start, bd.end), bd.add);
+  });
+  window.addEventListener('click', (e) => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  window.addEventListener('contextmenu', (e) => { if (eatMenu) { eatMenu = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  window.addEventListener('keydown', (e) => { // Esc drops a box in progress
+    if (e.key !== 'Escape' || !boxDrag) return;
+    if (boxDrag.el) boxDrag.el.remove();
+    boxDrag = null;
+    e.stopPropagation();
+  }, true);
+
+  /** Selects the waypoints drawn inside a box of container pixels. */
+  function boxSelect(box, add) {
+    const keys = state.waypoints.filter((w) => box.contains(map.latLngToContainerPoint([w.lat, w.lon]))).map((w) => keyOf('w', w));
+    if (!keys.length && !add) { clearSelection(); return status('No waypoints in the box'); }
+    state.sel = add ? new Set([...state.sel, ...keys]) : new Set(keys);
+    if (keys.length) { state.anchor = keys[keys.length - 1]; state.tab = 'w'; }
+    state.vertex = null;
+    for (const k of keys) { const fo = folderByName(find(k).obj.folder); if (fo) fo.open = true; }
+    refresh();
+    const row = $('#list .row.sel');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+    const nw = selected('w').length;
+    status('Selected ' + plural(nw, 'waypoint') + (add ? ' (added ' + keys.length + ')' : '') +
+      (nw > 1 ? '. Right-click one for Change Symbol, Move to Folder and more.' : ''));
   }
 
   // right-click just beside a waypoint dot opens its menu too
@@ -2069,7 +2240,7 @@
       'CREATE  New menu: Waypoint (F2): click the map. Route (F3) / Track (F4): click each point, double-click or Enter to finish. Waypoint from Coordinates types one in; Waypoint Folder (Ctrl+Shift+N) adds a folder. Esc or F1 returns to Select. (File > New starts a new document.)',
       'MEASURE  Measure Line and Measure Area: click the points, double-click or Enter to finish. The panel at the bottom of the map shows length, or area and perimeter, live while you draw and while you drag handles afterwards. Lines are saved as tracks and polygons as closed tracks, so they are listed under Tracks and go into GPX files like everything else.',
       'SURVEY GRID  Tools > Survey Grid (F5): click the base point, enter the point spacing and the width and height in points, then rotate the preview with the buttons, the [ and ] keys (Shift for 0.1°) or by dragging the blue dot. Drag the yellow dot to move it. Create points adds them as waypoints. Then use New > Route (F3) and click the points in order; clicks snap to them.',
-      'EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Track → Route / Route → Track and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
+      'EDIT  Click an item on the map, its name label or its row in the list to select it, then edit its fields in the left panel. A click just beside a waypoint dot also picks it. To select many waypoints at once click Box Select (F8) on the toolbar and drag a box around them (hold Ctrl or Shift to add to the selection); the button stays down until you click it again, and while it is down the map pans with a right- or middle-button drag, or a drag with Space held. Right-click an item on the map or in the list for Copy, Edit, Zoom To, Move to Folder, Change Symbol (several waypoints), Track → Route / Route → Track and Delete; Edit (or Enter) jumps to the properties panel. Copy puts the item on the clipboard as GPX; Ctrl+V on the map pastes a copy, also GPX copied from another program. Waypoints cannot be dragged on the map; move one by typing new coordinates in its Latitude and Longitude fields. For routes and tracks drag a square handle to move a point, drag a round handle to insert one, right-click a handle to delete it.',
       'LABELS  View menu: turn waypoint, route and track name labels on or off separately (Ctrl+1, Ctrl+2, Ctrl+3). Ctrl+L or the Labels box in the toolbar switches them all. Labels are placed around their points so that they never overlap; where points are crowded only some are labelled, and more appear as you zoom in. Selected items are always labelled first.',
       'SYMBOLS  Each waypoint symbol name in the document gets its own colour and shape, on the map, in the list and beside the Symbol field, so waypoints with the same symbol look alike. The icon does not picture what the symbol means; the same name always gets the same icon. Waypoints with no symbol, or the symbol Waypoint, are red dots. The symbol text in the file is not changed.',
       'FOLDERS  New Folder (above the waypoint list, or Ctrl+Shift+N) adds a folder and lets you type its name. Drag waypoints onto a folder to move them in, or to the space at the bottom of the list to take them out; Ctrl/Shift-click first to drag several. Or right-click the selection > Move to Folder (Ctrl+M) to pick a folder or make a new one. Click a folder to select its waypoints, click its arrow to open or close it, double-click to rename. Right-click a folder to export just its waypoints, rename or delete it. Folders are saved in the GPX file; other programs ignore them.',
@@ -2081,9 +2252,9 @@
 
   const COMMANDS = {
     new: cmdNew, open: cmdOpen, import: cmdImport, save: () => cmdSave(false), saveas: () => cmdSave(true), export: cmdExport,
-    undo, redo, delete: cmdDelete, 'new-folder': cmdNewFolder, 'move-to-folder': cmdMoveToFolder,
+    undo, redo, delete: cmdDelete, 'new-folder': cmdNewFolder, 'move-to-folder': cmdMoveToFolder, 'change-symbol': cmdChangeSymbol,
     selectall: () => { state.sel = new Set(visibleList().map((o) => keyOf(state.tab, o))); state.vertex = null; refresh(); },
-    'tool-select': () => setTool('select'), 'tool-waypoint': () => setTool('waypoint'),
+    'tool-select': () => setTool('select'), 'tool-box': () => setBoxMode(!boxMode), 'tool-waypoint': () => setTool('waypoint'),
     'tool-route': () => setTool('route'), 'tool-track': () => setTool('track'), 'tool-grid': () => setTool('grid'),
     'tool-line': () => setTool('line'), 'tool-polygon': () => setTool('polygon'),
     'wpt-coords': cmdWaypointFromCoords,

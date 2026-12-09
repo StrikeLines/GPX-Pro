@@ -70,6 +70,7 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Select All in List', accelerator: 'CmdOrCtrl+Shift+A', click: cmd('selectall') },
         { label: 'Move to Folder…', accelerator: 'CmdOrCtrl+M', click: cmd('move-to-folder') },
+        { label: 'Change Symbol…', click: cmd('change-symbol') },
         { label: 'Delete Selected', click: cmd('delete') },
       ],
     },
@@ -89,6 +90,7 @@ function buildMenu() {
       label: '&Tools',
       submenu: [
         { label: 'Select / Edit', accelerator: 'F1', click: cmd('tool-select') },
+        { label: 'Box Select (on / off)', accelerator: 'F8', click: cmd('tool-box') },
         { label: 'Survey Grid…', accelerator: 'F5', click: cmd('tool-grid') },
         { label: 'Measure Line', accelerator: 'F6', click: cmd('tool-line') },
         { label: 'Measure Area (Polygon)', accelerator: 'F7', click: cmd('tool-polygon') },

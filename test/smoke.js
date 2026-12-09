@@ -463,6 +463,99 @@ app.whenReady().then(async () => {
     const resetOk = Math.abs(sp3.h - sp.h) <= 2 && sp3.saved === null;
     console.log('  ' + (resetOk ? 'ok   ' : 'FAIL ') + 'double-clicking the divider returns to the default split' + (resetOk ? '' : ' (' + JSON.stringify(sp3) + ')'));
     failed = failed || !resetOk;
+    // real left-drag in Select mode draws a box that selects the waypoints inside it, and does not pan
+    const bx = await win.webContents.executeJavaScript(`(async () => {
+      const A = window.__app, S = A.state;
+      for (let i = 0; i < 2; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      for (const t of 'wrt') if (A.settings.labels[t]) A.run('labels-' + t); // nothing over the map to start the drag on
+      A.setTool('select');
+      A.map.fitBounds(S.waypoints.map((w) => [w.lat, w.lon]), { padding: [40, 40], animate: false }); await new Promise((ok) => setTimeout(ok, 900));
+      const pt = (w) => A.map.latLngToContainerPoint([w.lat, w.lon]);
+      const a = pt(S.waypoints[0]), b = pt(S.waypoints[1]);
+      const r = { x0: Math.min(a.x, b.x) - 10, y0: Math.min(a.y, b.y) - 10, x1: Math.max(a.x, b.x) + 10, y1: Math.max(a.y, b.y) + 10 };
+      const inside = S.waypoints.filter((w) => { const p = pt(w); return p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1; }).map((w) => 'w:' + w.id).sort();
+      const box = A.map.getContainer().getBoundingClientRect(), c = A.map.getCenter();
+      return { x0: Math.round(box.left + r.x0), y0: Math.round(box.top + r.y0), x1: Math.round(box.left + r.x1), y1: Math.round(box.top + r.y1),
+        inside, center: [c.lat, c.lng], bl: box.left, bt: box.top };
+    })()`);
+    // without Box Select a left-drag pans, as it always did
+    const lp = { x: Math.round(bx.bl + 120), y: Math.round(bx.bt + 160) };
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: lp.x, y: lp.y });
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: lp.x, y: lp.y, button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 5; i++) { win.webContents.sendInputEvent({ type: 'mouseMove', x: lp.x + i * 10, y: lp.y + i * 8, button: 'left' }); await sleep(30); }
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: lp.x + 50, y: lp.y + 40, button: 'left', clickCount: 1 });
+    await sleep(300);
+    const lpan = await win.webContents.executeJavaScript(`(async () => { const A = window.__app, p = A.map.latLngToContainerPoint(${JSON.stringify(bx.center)}), s = A.map.getSize();
+      const r = { dx: p.x - s.x / 2, dy: p.y - s.y / 2, box: !!document.querySelector('#map .selbox') };
+      A.map.setView(${JSON.stringify(bx.center)}, A.map.getZoom(), { animate: false }); await new Promise((ok) => setTimeout(ok, 400));
+      document.querySelector('#boxBtn').click();
+      const c = A.map.getCenter(); r.center = [c.lat, c.lng];
+      r.on = document.querySelector('#boxBtn').classList.contains('active') && document.querySelector('#map').classList.contains('boxmode') && !A.map.dragging.enabled();
+      return r; })()`);
+    const lpanOk = Math.abs(lpan.dx - 50) <= 3 && Math.abs(lpan.dy - 40) <= 3 && !lpan.box && lpan.on;
+    console.log('  ' + (lpanOk ? 'ok   ' : 'FAIL ') + 'a left-drag pans the map by default; the Box Select button turns box mode on' + (lpanOk ? '' : ' (' + JSON.stringify(lpan) + ')'));
+    failed = failed || !lpanOk;
+
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: bx.x0, y: bx.y0 });
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: bx.x0, y: bx.y0, button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 6; i++) { win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(bx.x0 + (bx.x1 - bx.x0) * i / 6), y: Math.round(bx.y0 + (bx.y1 - bx.y0) * i / 6), button: 'left' }); await sleep(30); }
+    const midBox = await win.webContents.executeJavaScript(`!!document.querySelector('#map .selbox')`);
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: bx.x1, y: bx.y1, button: 'left', clickCount: 1 });
+    await sleep(200);
+    const bs = await win.webContents.executeJavaScript(`(() => { const A = window.__app, c = A.map.getCenter();
+      return { sel: [...A.state.sel].sort(), box: !!document.querySelector('#map .selbox'), center: [c.lat, c.lng],
+        rows: document.querySelectorAll('#list .row.sel').length }; })()`);
+    const boxOk = midBox && !bs.box && bx.inside.length >= 2 && bs.sel.join() === bx.inside.join() && bs.rows === bx.inside.length &&
+      Math.abs(bs.center[0] - lpan.center[0]) < 1e-9 && Math.abs(bs.center[1] - lpan.center[1]) < 1e-9;
+    console.log('  ' + (boxOk ? 'ok   ' : 'FAIL ') + 'with Box Select on, dragging a box selects the waypoints inside it (' + bx.inside.length + ') without panning' + (boxOk ? '' : ' (' + JSON.stringify([midBox, bx, bs]) + ')'));
+    failed = failed || !boxOk;
+
+    // a real right-drag pans the map, without opening a menu or changing the selection
+    const px = Math.round(bx.bl + 120), py = Math.round(bx.bt + 160); // clear of the zoom buttons
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: px, y: py });
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: px, y: py, button: 'right', clickCount: 1 });
+    for (let i = 1; i <= 5; i++) { win.webContents.sendInputEvent({ type: 'mouseMove', x: px + i * 20, y: py + i * 12, button: 'right' }); await sleep(30); }
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: px + 100, y: py + 60, button: 'right', clickCount: 1 });
+    win.webContents.sendInputEvent({ type: 'contextMenu', x: px + 100, y: py + 60, button: 'right', clickCount: 1 });
+    await sleep(250);
+    const pn = await win.webContents.executeJavaScript(`(() => { const A = window.__app, c = A.map.getCenter(), p = A.map.latLngToContainerPoint(${JSON.stringify(bx.center)});
+      const s = A.map.getSize(); return { dx: p.x - s.x / 2, dy: p.y - s.y / 2, menu: !!document.querySelector('#ctxmenu'), sel: [...A.state.sel].sort().join() }; })()`);
+    const panOk = Math.abs(pn.dx - 100) <= 2 && Math.abs(pn.dy - 60) <= 2 && !pn.menu && pn.sel === bx.inside.join();
+    console.log('  ' + (panOk ? 'ok   ' : 'FAIL ') + 'dragging with the right button pans the map, no menu' + (panOk ? '' : ' (' + JSON.stringify(pn) + ')'));
+    failed = failed || !panOk;
+
+    // right-clicking one of several selected waypoints offers Change Symbol, which sets them all (undoable)
+    const cw = await win.webContents.executeJavaScript(`(() => { const A = window.__app, S = A.state, w = S.waypoints.find((x) => A.state.sel.has('w:' + x.id));
+      const c = A.map.latLngToContainerPoint([w.lat, w.lon]), box = A.map.getContainer().getBoundingClientRect();
+      return { x: Math.round(box.left + c.x), y: Math.round(box.top + c.y), before: S.waypoints.map((x) => x.sym) }; })()`);
+    for (const [type, button] of [['mouseMove'], ['mouseDown', 'right'], ['mouseUp', 'right'], ['contextMenu', 'right']]) {
+      win.webContents.sendInputEvent({ type, x: cw.x, y: cw.y, button, clickCount: 1 });
+      await sleep(80);
+    }
+    await sleep(150);
+    const cs = await win.webContents.executeJavaScript(`(async () => {
+      const A = window.__app, S = A.state, sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      const items = [...document.querySelectorAll('#ctxmenu .ctx-item')].map((b) => b.firstChild.textContent);
+      const item = [...document.querySelectorAll('#ctxmenu .ctx-item')].find((b) => b.firstChild.textContent === 'Change Symbol…');
+      if (!item) return { items };
+      item.click(); await sleep(50);
+      const inp = document.querySelector('#modal-box input'), picks = document.querySelectorAll('#modal-box .fpick').length;
+      inp.value = 'Fish Haven'; inp.dispatchEvent(new Event('input'));
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(50);
+      const after = S.waypoints.map((w) => S.sel.has('w:' + w.id) ? w.sym === 'Fish Haven' : true).every(Boolean);
+      const others = S.waypoints.filter((w) => !S.sel.has('w:' + w.id)).every((w) => w.sym !== 'Fish Haven');
+      const n = S.sel.size, closed = document.querySelector('#modal').classList.contains('hidden');
+      A.run('undo'); await sleep(50);
+      return { items, picks, after, others, n, closed, undone: S.waypoints.map((w) => w.sym) };
+    })()`);
+    const symOk = cs.items.includes('Change Symbol…') && cs.picks >= 1 && cs.after && cs.others && cs.closed && cs.n === bx.inside.length &&
+      JSON.stringify(cs.undone) === JSON.stringify(cw.before);
+    const off = await win.webContents.executeJavaScript(`(() => { document.querySelector('#boxBtn').click();
+      return !document.querySelector('#boxBtn').classList.contains('active') && window.__app.map.dragging.enabled(); })()`);
+    console.log('  ' + (off ? 'ok   ' : 'FAIL ') + 'clicking Box Select again turns it off and left-drag pans again');
+    failed = failed || !off;
+    console.log('  ' + (symOk ? 'ok   ' : 'FAIL ') + 'right-click > Change Symbol sets the symbol of every selected waypoint, Ctrl+Z restores' + (symOk ? '' : ' (' + JSON.stringify(cs) + ')'));
+    failed = failed || !symOk;
     fs.writeFileSync(path.join(outDir, 'smoke.png'), (await win.webContents.capturePage()).toPNG());
   } catch (e) {
     console.log('  FAIL exception: ' + e.message);

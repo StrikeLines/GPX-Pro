@@ -101,7 +101,10 @@ table.pts tr.sel td { background: var(--sel); }
 table.pts input { width: 100%; padding: 2px 4px; }
 
 #map { flex: 1; background: #0e1114; cursor: default; }
-#map.drawing { cursor: crosshair; }
+#map.drawing, #map.boxmode { cursor: crosshair; }
+#map.panready, #map.panready .leaflet-interactive { cursor: grab; }
+#map.panning, #map.panning * { cursor: grabbing !important; }
+.selbox { position: absolute; z-index: 800; pointer-events: none; border: 1.5px dashed #ffd84d; background: rgba(255, 216, 77, 0.12); }
 .leaflet-container { font: inherit; }
 .leaflet-tooltip.wl {
   background: rgba(0,0,0,.6); color: #fff; border: 0; box-shadow: none; padding: 0 4px; font-size: 11px;
