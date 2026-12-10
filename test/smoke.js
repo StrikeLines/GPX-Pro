@@ -672,6 +672,9 @@ app.whenReady().then(async () => {
       const before = { n: S.waypoints.length, file: S.file, title: document.title };
       await A.loadFiles(await window.api.readFiles(${JSON.stringify([ovKmz])}), true);
       await sleep(1200);
+      // level of detail counts device pixels, so a Retina (2x) screen shows the fine tiles one zoom level sooner
+      const dz = Math.ceil(Math.log2(window.devicePixelRatio || 1));
+      if (dz > 0) { A.map.setZoom(A.map.getZoom() - dz, { animate: false }); await sleep(1200); }
       const imgs = () => [...document.querySelectorAll('.leaflet-pane img.ov-img')].map((i) => ({ src: decodeURIComponent(i.src).split('/').pop(), w: i.naturalWidth, ok: i.src.startsWith('gpxpro-ov://') }));
       const r = { kept: S.waypoints.length === before.n && S.file === before.file && document.title === before.title, tab: S.tab,
         count: document.querySelector('#cnt-o').textContent, rows: document.querySelectorAll('#list .orow').length, far: imgs() };

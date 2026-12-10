@@ -13,6 +13,7 @@
 //                       by default the Developer ID Application certificate in the keychain is used
 //   NOTARY_PROFILE      keychain profile name (default gpx-pro-notary)
 //   NO_NOTARIZE=1       sign only, skip notarization (quick local test builds)
+//   NO_SIGN=1           no Developer ID: ad-hoc signed, not notarized; runs only on the Mac that built it
 const path = require('path');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -26,7 +27,8 @@ if (process.platform !== 'darwin') {
 
 const out = path.resolve(process.argv[2] || path.join(__dirname, 'dist'));
 const profile = process.env.NOTARY_PROFILE || 'gpx-pro-notary';
-const notarize = !process.env.NO_NOTARIZE;
+const sign = !process.env.NO_SIGN;
+const notarize = sign && !process.env.NO_NOTARIZE;
 const identity = process.env.MAC_SIGN_IDENTITY || undefined;
 const run = (cmd, args) => { console.log('> ' + cmd + ' ' + args.join(' ')); execFileSync(cmd, args, { stdio: 'inherit' }); };
 
@@ -50,13 +52,14 @@ const TYPES = [
     platform: 'darwin',
     arch: 'universal', // one app for Apple Silicon and Intel Macs
     overwrite: true,
+    icon: path.join(__dirname, 'icon', 'icon.icns'),
     asar: false,
     prune: true,
     appBundleId: 'com.strikelines.gpxpro',
     appCategoryType: 'public.app-category.navigation',
     appCopyright: 'StrikeLines',
     darwinDarkModeSupport: true,
-    ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/build(-mac)?\.js$/, /^\/installer($|\/)/, /^\/mac($|\/)/, /^\/docs($|\/)/, /^\/\.git/],
+    ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/build(-mac)?\.js$/, /^\/installer($|\/)/, /^\/mac($|\/)/, /^\/docs($|\/)/, /^\/icon($|\/)/, /^\/\.git/, /^\/\.claude($|\/)/, /^\/[^/]+\.md$/],
     extendInfo: {
       CFBundleDocumentTypes: TYPES.map((t) => ({
         CFBundleTypeName: t.name,
@@ -72,7 +75,7 @@ const TYPES = [
         UTTypeTagSpecification: { 'public.filename-extension': [t.ext] },
       })),
     },
-    osxSign: {
+    osxSign: sign && {
       identity,
       optionsForFile: () => ({
         hardenedRuntime: true,
@@ -82,6 +85,8 @@ const TYPES = [
     osxNotarize: notarize ? { keychainProfile: profile } : undefined, // notarizes and staples the app
   });
   const app = path.join(appDir, 'GPX Pro.app');
+  // ad-hoc signature, needed for the merged universal binaries to run on Apple Silicon
+  if (!sign) run('codesign', ['--force', '--deep', '--sign', '-', app]);
   console.log('Built ' + app);
 
   // .dmg: the app plus an Applications shortcut to drag it onto
@@ -96,7 +101,7 @@ const TYPES = [
   fs.rmSync(stage, { recursive: true, force: true });
 
   const signId = identity || 'Developer ID Application';
-  run('codesign', ['--sign', signId, '--timestamp', dmg]);
+  if (sign) run('codesign', ['--sign', signId, '--timestamp', dmg]);
   if (notarize) {
     run('xcrun', ['notarytool', 'submit', dmg, '--keychain-profile', profile, '--wait']);
     run('xcrun', ['stapler', 'staple', dmg]);

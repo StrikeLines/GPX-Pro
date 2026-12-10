@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- GPX Pro app icon: a waypoint pin over depth contours, on the StrikeLines yellow (#FFCC1D).
+       Mac layout: 824 px rounded square centred in a 1024 px canvas. Regenerate the .icns/.ico with icon/make-icons.sh -->
+  <defs>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-opacity="0.3"/></filter>
+    <filter id="ps" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#5a3d00" flood-opacity="0.45"/></filter>
+    <clipPath id="clip"><rect x="100" y="100" width="824" height="824" rx="185" ry="185"/></clipPath>
+    <radialGradient id="bg" cx="0.5" cy="0.35" r="0.9"><stop offset="0" stop-color="#ffd84a"/><stop offset="0.6" stop-color="#ffcc1d"/><stop offset="1" stop-color="#f5b800"/></radialGradient>
+    <linearGradient id="pin" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#3a3a3a"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.18"/><stop offset="0.5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <mask id="hole"><rect width="1024" height="1024" fill="#fff"/><circle cx="512" cy="405" r="108" fill="#000"/></mask>
+  </defs>
+  <g filter="url(#sh)"><g clip-path="url(#clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <g fill="none" stroke="#8a5a00" stroke-opacity="0.22" stroke-width="6">
+    <ellipse cx="512" cy="821" rx="60" ry="42" transform="rotate(-20 512 821)"/>
+    <ellipse cx="512" cy="821" rx="140" ry="100" transform="rotate(-20 512 821)"/>
+    <ellipse cx="512" cy="821" rx="220" ry="158" transform="rotate(-20 512 821)"/>
+    <ellipse cx="512" cy="821" rx="300" ry="216" transform="rotate(-20 512 821)"/>
+    <ellipse cx="512" cy="821" rx="380" ry="274" transform="rotate(-20 512 821)"/>
+    <ellipse cx="512" cy="821" rx="460" ry="332" transform="rotate(-20 512 821)"/>
+    <ellipse cx="512" cy="821" rx="540" ry="390" transform="rotate(-20 512 821)"/>
+    </g>
+  </g></g>
+  <g filter="url(#ps)" mask="url(#hole)">
+    <path d="M687.4,501.2 L516.8,812.2 Q512,821.0 507.2,812.2 L336.6,501.2 A200,200 0 1 1 687.4,501.2 Z" fill="url(#pin)"/>
+    <path d="M687.4,501.2 L516.8,812.2 Q512,821.0 507.2,812.2 L336.6,501.2 A200,200 0 1 1 687.4,501.2 Z" fill="url(#gloss)"/>
+  </g>
+</svg>

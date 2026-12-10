@@ -15,6 +15,9 @@ Unicode true
 !define UNINST  "Software\Microsoft\Windows\CurrentVersion\Uninstall\GPXPro"
 ; the program was called GPX Workbench before 1.5.0; an install of that is removed first
 !define OLD_UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\GPXWorkbench"
+; installer and uninstaller icons (made from icon/icon.svg by icon/make-icons.sh)
+!define MUI_ICON   "${__FILEDIR__}\..\icon\icon.ico"
+!define MUI_UNICON "${__FILEDIR__}\..\icon\icon.ico"
 
 Name "${APP}"
 OutFile "${OUTFILE}"

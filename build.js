@@ -12,7 +12,8 @@ packager({
   platform: 'win32',
   arch: 'x64',
   overwrite: true,
+  icon: path.join(__dirname, 'icon', 'icon'), // .ico on Windows, .icns on Mac
   asar: false, // keep the app source readable in resources/app
   prune: true,
-  ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/build(-mac)?\.js$/, /^\/installer($|\/)/, /^\/mac($|\/)/, /^\/docs($|\/)/, /^\/\.git/],
+  ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/build(-mac)?\.js$/, /^\/installer($|\/)/, /^\/mac($|\/)/, /^\/docs($|\/)/, /^\/icon($|\/)/, /^\/\.git/, /^\/\.claude($|\/)/, /^\/[^/]+\.md$/],
 }).then((paths) => console.log('Built: ' + paths.join(', ')));
