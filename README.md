@@ -1,8 +1,8 @@
 # GPX Pro
 
-**Fast waypoint management for marine GPS users.** GPX Pro is a free Windows program for opening, cleaning up and organizing big waypoint lists from Garmin, Lowrance, Simrad and Humminbird units. It shows them on NOAA nautical charts or satellite imagery.
+**Fast waypoint management for marine GPS users.** GPX Pro is a free Windows and Mac program for opening, cleaning up and organizing big waypoint lists from Garmin, Lowrance, Simrad and Humminbird units. It shows them on NOAA nautical charts or satellite imagery.
 
-**[Download the latest version](https://github.com/StrikeLines/GPX-Pro/releases/latest)**: get `GPX-Pro-Setup-<version>.exe` (installer) or the portable `.zip`.
+**[Download the latest version](https://github.com/StrikeLines/GPX-Pro/releases/latest)**: get `GPX-Pro-Setup-<version>.exe` (Windows installer), the portable Windows `.zip`, or `GPX-Pro-<version>-mac.dmg` (Mac).
 
 ![Every Florida public reef, 2,872 waypoints, on the NOAA chart](docs/screenshots/overview.png)
 
@@ -42,10 +42,20 @@ GPX Pro reads waypoints, routes and tracks, keeping depths and symbols. It saves
 
 ## Install
 
+### Windows
+
 1. Download `GPX-Pro-Setup-<version>.exe` from the **[latest release](https://github.com/StrikeLines/GPX-Pro/releases/latest)**.
 2. Run it. It needs no administrator rights, and installing a new version over an old one upgrades it.
 3. Windows SmartScreen may warn because the file isn't code-signed. Choose **More info**, then **Run anyway**.
 
 The installer can set GPX Pro to open `.gpx`, `.adm`, `.usr`, `.hwr`, `.ht` and `.kmz` files when you double-click them. To use it without installing, unzip the portable `.zip` anywhere and run `GPX Pro.exe`.
+
+### Mac
+
+1. Download `GPX-Pro-<version>-mac.dmg` from the **[latest release](https://github.com/StrikeLines/GPX-Pro/releases/latest)**. It works on Apple Silicon and Intel Macs (macOS 11 or later).
+2. Open it and drag **GPX Pro** onto the **Applications** folder.
+3. Open GPX Pro from Applications. It's signed and notarized by Apple, so it opens without warnings.
+
+GPX Pro opens `.gpx`, `.adm`, `.usr`, `.hwr`, `.ht` and `.kmz` files when you double-click them. For `.kml` files, right-click and choose **Open With > GPX Pro**.
 
 The base maps need an internet connection.
